@@ -2,9 +2,9 @@
 
 import { Check, CircleAlert, FileUp, LoaderCircle } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
 import { addFile, setSmart } from "@/app/actions/drafts";
-import { ActionForm } from "./action-form";
+import { ActionForm, CloseSheet } from "./action-form";
 import { shrink } from "./receipt-field";
 import { WhatIsSent } from "./what-is-sent";
 
@@ -16,7 +16,7 @@ const statements = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedoc
 
 /** Many at once, sent one by one. Everything lands in the review card, and nothing counts until it's approved there. */
 export function AddFiles({ photos }: { photos: Photos }) {
-  const smart = photos === "on";
+  const smart = photos === "on", close = useContext(CloseSheet);
   const id = useId(), [rows, setRows] = useState<Row[]>([]), [busy, setBusy] = useState(false);
   async function send(files: File[]) {
     setBusy(true);
@@ -60,7 +60,7 @@ export function AddFiles({ photos }: { photos: Photos }) {
               </li>
             ))}
           </ul>
-          {!busy && rows.some((r) => r.state === "done") && <Link href="/spending#review" className="button">Go to review</Link>}
+          {!busy && rows.some((r) => r.state === "done") && <Link href="/spending#review" className="button" onClick={() => close?.()}>Go to review</Link>}
         </>
       )}
     </div>

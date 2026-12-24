@@ -5,8 +5,10 @@ import { allRows, movementColumns, type Money, type Movement } from "@/lib/money
 import { checkDraft, type Known, type Warning } from "./checks";
 import { draftColumns, type Draft } from "./entry";
 
-export type Upload = { id: string; name: string; path: string | null; status: "waiting" | "reading" | "read" | "failed"; problem: string | null; tries: number; tried_at: string | null };
-export const uploadColumns = "id, name, path, status, problem, tries, tried_at";
+export type Upload = { id: string; name: string; path: string | null; status: "waiting" | "reading" | "read" | "failed"; problem: string | null; tries: number; tried_at: string | null; created_at: string };
+/** Changes when there is something new to show. Being picked up to be read isn't. */
+export const markOf = (uploads: Upload[], asking: number) => [...uploads.map((u) => `${u.id} ${u.status === "failed"} ${u.problem ?? ""}`), asking].join("|");
+export const uploadColumns = "id, name, path, status, problem, tries, tried_at, created_at";
 
 /** Confirmed payments and people's own lists, for telling whether something looks wrong. `days` widens it to older dates. */
 export const knownFor = cache(async (m: Money, from: Day | null = null): Promise<Known> => {
@@ -38,6 +40,7 @@ export const loadReview = cache(async (m: Money) => {
     known, drafts: reviewed, uploads,
     /** Budgets suggested for payments typed in without one. */
     typed: new Map(pending.filter((d) => d.source === "typed" && d.payment_id && d.entry.category).map((d) => [d.payment_id!, d])),
+    mark: markOf(uploads, pending.filter((d) => d.asking).length),
     working: uploads.some((u) => u.status !== "failed") || pending.some((d) => d.asking),
   };
 });

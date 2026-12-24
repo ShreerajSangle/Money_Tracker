@@ -13,7 +13,8 @@ export const env = {
   /** Without it, photos can’t be read and everything else still works. */
   get groqKey() { const key = process.env.GROQ_API_KEY?.trim(); return key && key !== "paste-your-key-here" ? key : null; },
   /** Sorts text into payments. Photos need a model that can see, set in smart/groq.ts. */
-  get groqModel() { return process.env.DEFAULT_MODELS?.split(",")[0].trim() || "openai/gpt-oss-20b"; },
+  /** The first one answers. The next is asked only if it can't. */
+  get groqModels() { const set = (process.env.DEFAULT_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean); return set.length ? set : ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]; },
   get groqUrl() { return (process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/$/, ""); },
   get siteUrl() { return read("SITE_URL").replace(/\/$/, ""); },
 };

@@ -48,17 +48,18 @@ export function DraftEditor({ id, entry: e, lists }: { id: string; entry: Entry;
   );
 }
 
-/** While something is being read, looks again every few seconds, and restarts the reading if it stopped. */
-export function StillReading({ text }: { text: string }) {
+/** While something is being read, asks every few seconds and redraws the page only when there is news. Restarts the reading if it stopped. */
+export function StillReading({ text, mark, slow }: { text: string; mark: string; slow: boolean }) {
   const router = useRouter();
   useEffect(() => {
     let turn = 0;
-    const timer = setInterval(() => {
+    const timer = setInterval(async () => {
       if (document.hidden) return;
-      if (++turn % 4 === 0) void carryOn().catch(() => {});
-      router.refresh();
-    }, 5000);
+      if (++turn % (slow ? 20 : 8) === 0) void carryOn().catch(() => {});
+      const now = await fetch("/spending/reading", { cache: "no-store" }).then((r) => r.json()).catch(() => null) as { mark: string } | null;
+      if (now && now.mark !== mark) router.refresh();
+    }, 3000);
     return () => clearInterval(timer);
-  }, [router]);
+  }, [router, mark, slow]);
   return <p role="status" className="text-soft">{text}</p>;
 }

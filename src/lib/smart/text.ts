@@ -19,8 +19,9 @@ const fullYear = (y: string) => Number(y) + (y.length < 3 ? 2000 : 0);
 /**
  * Reads a date however it is written. `sure` is false when 05/06 could be either way round, or when a missing
  * year had to be worked out and isn't obvious. `order` settles it when the whole file shows which way it is.
+ * `said` is set when a screen only says "Today" or "Yesterday", which depends on when the picture was taken.
  */
-export function readDay(text: string, today: Day, order?: "dmy" | "mdy"): { day: Day; sure: boolean } | null {
+export function readDay(text: string, today: Day, order?: "dmy" | "mdy"): { day: Day; sure: boolean; said?: true } | null {
   const t = text.trim().toLowerCase();
   let m = t.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (m) return known(real(+m[1], +m[2], +m[3]));
@@ -33,12 +34,20 @@ export function readDay(text: string, today: Day, order?: "dmy" | "mdy"): { day:
   }
   const word = `(${months.join("|")})[a-z]*`;
   const named = t.match(new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?[-/. ]*(?:of )?${word}\\.?,?[-/. ]*(\\d{4}|'?\\d{2}(?![:\\d]))?`)) ?? (() => { const x = t.match(new RegExp(`${word}\\.? (\\d{1,2})(?:st|nd|rd|th)?(?!\\d),? ?(\\d{4})?`)); return x && [x[0], x[2], x[1], x[3]]; })();
-  if (!named) return null;
+  if (!named) { const said = t.match(/\b(today|yesterday)\b/); return said && { day: said[1] === "today" ? today : addDays(today, -1), sure: true, said: true }; }
   const d = +named[1]!, month = months.indexOf(named[2]!) + 1;
   if (named[3]) return known(real(fullYear(named[3].replace("'", "")), month, d));
   // No year shown. Take the nearest, and only trust it when nothing else is close.
   const nearest = [-1, 0, 1].map((n) => real(+today.slice(0, 4) + n, month, d)).filter((x): x is Day => !!x).sort((a, b) => Math.abs(daysBetween(a, today)) - Math.abs(daysBetween(b, today)))[0];
   return nearest ? { day: nearest, sure: nearest >= addDays(today, -60) && nearest <= addDays(today, 60) } : null;
+}
+
+const headingShape = new RegExp(`^(?:today|yesterday|\\d{1,2}(?:st|nd|rd|th)? (?:${months.join("|")})[a-z]*\\.?,?(?: \\d{4})?|(?:${months.join("|")})[a-z]*\\.? \\d{1,2}(?:st|nd|rd|th)?,?(?: \\d{4})?|\\d{1,4}[-/.]\\d{1,2}[-/.]\\d{2,4})$`);
+/** A line of a bank screen that is only a day, perhaps with that day's total, and stands for everything under it. */
+export function headingDay(line: string, today: Day) {
+  const bare = line.trim().toLowerCase().replace(/\s+[-+−–]?\s?[€£$₹]?\s?\d[\d,.]*[.,]\d{2}$/, "")
+    .replace(/^(?:today|yesterday),?\s+(?=\S*\d)/, "").replace(/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+/, "").trim();
+  return headingShape.test(bare) ? readDay(bare, today) : null;
 }
 
 /** Which way round the dates in a file are written, or undefined when it can't be told. */

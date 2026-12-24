@@ -199,6 +199,23 @@ async function discard(db: Money["db"], draft: Draft): Promise<MoneyState> {
   return saved(null);
 }
 
+/** One answer for several entries. Each is checked again here, so only those the question is really about change. */
+export const fixMany: Action = async (_, form) => {
+  const m = await loadMoney("/spending"), asked = z.array(id).min(1).max(500).safeParse(form.getAll("draft")), what = form.get("do"), on = day.safeParse(form.get("day"));
+  if (!asked.success) return failed;
+  const open = (await loadReview(m)).drafts.filter((d) => asked.data.includes(d.id) && d.entry.kind !== "unpaid" && d.warnings.some((w) => w.code === "day"));
+  if (what === "old") {
+    const old = open.filter((d) => d.entry.day && d.entry.day < m.openedOn);
+    const { error } = await m.db.from("drafts").update({ status: "dismissed", decided_at: new Date().toISOString(), asking: false }).in("id", old.map((d) => d.id)).eq("status", "pending");
+    if (!error) await tidy(m.db, old.map((d) => d.upload_id));
+    return saved(error);
+  }
+  if (what === "day" && (!on.success || on.data > m.today || on.data < m.openedOn)) return { error: `Choose a day from ${shortDay(m.openedOn)} to today.` };
+  const these = open.filter((d) => (what === "day" ? !d.entry.day : what === "said" && !!d.entry.day && d.seen.doubts.includes("said")));
+  const done = await Promise.all(these.map((d) => change(m.db, d, { entry: what === "day" ? { ...d.entry, day: on.data! } : d.entry, dismissed: [...new Set([...d.dismissed, "day"])] })));
+  return done.find((d) => d.error) ?? (done.length ? saved(null) : gone);
+};
+
 export const dismissWarning: Action = async (_, form) => {
   const { db } = await requireMember("/spending"), draft = await pending(db, form.get("id")), code = z.string().min(1).max(80).safeParse(form.get("code"));
   return draft && code.success ? change(db, draft, { dismissed: [...new Set([...draft.dismissed, code.data])] }) : gone;

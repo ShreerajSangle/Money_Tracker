@@ -23,7 +23,7 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 
 ## Read photos and suggest budgets (optional)
 
-Put a [Groq](https://console.groq.com) key in `.env.local` and in Vercel as `GROQ_API_KEY`, and `DEFAULT_MODELS=openai/gpt-oss-20b`. Then turn on Zero Data Retention under Data Controls in Groq. Each person still has to switch on **Smart entry** in Account. Without a key, everything else works, statements included.
+Put a [Groq](https://console.groq.com) key in `.env.local` and in Vercel as `GROQ_API_KEY`, and `DEFAULT_MODELS=openai/gpt-oss-120b,openai/gpt-oss-20b`. Then turn on Zero Data Retention under Data Controls in Groq. Each person still has to switch on **Smart entry** in Account. Without a key, everything else works, statements included.
 
 ## Back up
 
@@ -72,7 +72,7 @@ It prints your own link to get back in. Supabase never gives out passwords or au
 
 - Photos, PDFs and statements become drafts. A draft counts nowhere until its owner approves it, and nothing merges or changes a recorded payment without a press.
 - Statements (Revolut Excel or CSV, and similar) are read by `src/lib/smart/statement.ts`, never by Groq. Each row gets a fingerprint, so adding a file twice adds nothing.
-- Groq copies the text of a photo, then a second model sorts it into payments. `src/lib/smart/facts.ts` drops any amount, date or item that isn't in that text. The text model is the `DEFAULT_MODELS` setting. It can't see pictures, so the photo model is named in `src/lib/smart/groq.ts`. `facts.ts` also marks what must be asked about, whatever the model said: an amount that isn't the written total, money coming in, and words that try to steer the AI.
+- The app reads the text of a photo itself (`src/lib/smart/ocr.ts`), so most photos never leave it. When it isn't certain of every price, the photo model in `src/lib/smart/groq.ts` copies the text instead. Then one question to Groq sorts the text into payments. `src/lib/smart/facts.ts` drops any amount, date or item that isn't in that text. The text models are the `DEFAULT_MODELS` setting: the first answers, the next only steps in when it can't. `facts.ts` also marks what must be asked about, whatever the model said: an amount that isn't the written total, money coming in, and words that try to steer the AI.
 - Suggestions come from the app's rules, then the person's earlier choices, then Groq. What was suggested and what was confirmed are both kept.
 - After 200 approved entries, a small model is trained on the person's own older ones and tested on the newest 30%. It's used only while it does better. Nothing is shared between people.
 - Warnings are plain rules in `src/lib/smart/checks.ts`. Report sentences and figures come from `src/lib/money/insights.ts`, never from Groq.

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { linesOf, spansFor, whatChanged } from "@/lib/money/insights";
 import { moneyIn } from "@/lib/money/format";
 import type { Movement } from "@/lib/money/load";
@@ -7,7 +7,8 @@ import { checkDraft, checkPayment, type Known } from "@/lib/smart/checks";
 import { MIN_EXAMPLES, train, tryOut, type Example } from "@/lib/smart/classifier";
 import { entryFrom, type Draft, type Entry, type Seen } from "@/lib/smart/entry";
 import { toAnswers, toFacts } from "@/lib/smart/facts";
-import { currencyIn, talksToAi, totalsIn } from "@/lib/smart/text";
+import { pricesSure, rowsOf, textOfRows, type Word } from "@/lib/smart/rows";
+import { currencyIn, headingDay, readDay, talksToAi, totalsIn } from "@/lib/smart/text";
 import { alike, byRules, merchantKey, offered, pastFrom } from "@/lib/smart/rules";
 
 const today = "2026-12-24", { money } = moneyIn("EUR");
@@ -24,6 +25,65 @@ const paid = (more: Partial<Movement> = {}): Movement => {
 };
 const known = (more: Partial<Known> = {}): Known => ({ today, openedOn: "2026-10-01", currency: "EUR", money, payments: [], fromStatement: new Set(), lent: new Map(), budgets, savings, bills: [], owed: [], ...more });
 const codes = (d: Draft, k = known(), others: Draft[] = []) => checkDraft(d, k, others).map((w) => w.code);
+
+vi.mock("server-only", () => ({}));
+
+describe("a photo read by the app", () => {
+  const word = (text: string, x0: number, y0: number, sure = 95, x1 = x0 + text.length * 14): Word => ({ text, sure, x0, y0, x1, y1: y0 + 24 });
+  const end = (text: string, y0: number, sure = 95) => word(text, 700 - text.length * 14, y0, sure, 700);
+  const read = (words: Word[]) => { const rows = rowsOf(words); return { text: textOfRows(rows), sure: pricesSure(words, rows) }; };
+  it("keeps each price beside its name, though the time sits just below", () => {
+    expect(read([word("18:22", 130, 120), end("-€23.40", 100), word("Tesco", 130, 88), word("Leap", 130, 200), word("Card", 200, 200), end("-€10.00", 212), word("©", 20, 90, 50)]))
+      .toEqual({ text: "Tesco  -€23.40\n18:22\nLeap Card  -€10.00", sure: true });
+  });
+  it("says so when a price isn’t certain", () => {
+    const name = word("Milk", 130, 100), total = [word("TOTAL", 130, 160), end("4.24", 160)];
+    expect(read([name, end("2.35", 100), ...total]).sure).toBe(true);
+    expect(read([name, end("2.35", 100, 55), ...total]).sure).toBe(false);
+    expect(read([name, end("89", 100), ...total]).sure).toBe(false); // was 1.89
+    expect(read([name, end("7250", 100), ...total]).sure).toBe(false); // was 7.50
+    expect(read([name, end("2.35", 100), word("TOTAL", 130, 160)]).sure).toBe(false);
+    expect(read([name]).sure).toBe(false);
+  });
+});
+
+describe("days on a bank screen", () => {
+  it("knows a heading from a payment", () => {
+    for (const [line, day] of [["Today", "2026-12-24"], ["Today  -€61.87", "2026-12-24"], ["Yesterday", "2026-12-23"], ["Wed, 23 Dec", "2026-12-23"], ["21 December", "2026-12-21"], ["Today, 23 Dec 2026", "2026-12-23"], ["Dec 14, 2026", "2026-12-14"]]) expect(headingDay(line, today)?.day, line).toBe(day);
+    for (const line of ["18:22", "Tesco 21 Dec", "Yesterday’s Bakery", "Today FM €4.00", "Leap Card  -€10.00"]) expect(headingDay(line, today), line).toBeNull();
+    expect(readDay("Today, 10:14", today)).toEqual({ day: today, sure: true, said: true });
+  });
+  it("gives every payment the day above it, whatever the AI said", () => {
+    const text = "Today  -€13.12\nTesco  -€10.00\n18:22\nLidl  -€3.12\n09:02\nYesterday\nTesco  -€10.00\n20:33\n21 December\nVodafone  -€20.00";
+    const pay = (name: string, total: string, date: string | null) => ({ name, total, date, currency: "EUR", direction: "out", kind: "spending", category: "Groceries", items: [] });
+    const facts = toFacts({ payments: [pay("Tesco", "10.00", "18:22"), pay("Lidl", "3.12", null), pay("Tesco", "10.00", "Today"), pay("Vodafone", "20.00", "Yesterday")] }, text, today, offered(budgets), "EUR")!;
+    expect(facts.map((f) => [f.seen.day, f.seen.doubts])).toEqual([["2026-12-24", ["said"]], ["2026-12-24", ["said"]], ["2026-12-23", ["said"]], ["2026-12-21", []]]);
+  });
+  it("asks once whether Today was that day", () => {
+    const d = draft({ day: today, category: "g" }, { seen: seen({ day: today, doubts: ["said"] }) });
+    expect(codes(d)).toContain("day"); expect(codes({ ...d, dismissed: ["day"] })).not.toContain("day");
+  });
+});
+
+describe("asking Groq", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules(); });
+  const asked = async (...replies: [number, object, HeadersInit?][]) => {
+    vi.stubEnv("GROQ_API_KEY", "k"); vi.stubEnv("DEFAULT_MODELS", ""); vi.resetModules();
+    const models: string[] = [];
+    vi.stubGlobal("fetch", async (_: string, init: { body: string }) => { models.push(JSON.parse(init.body).model); const [status, body, headers] = replies.shift()!; return new Response(JSON.stringify(body), { status, headers }); });
+    const { askGroq } = await import("@/lib/smart/groq"), ask = () => askGroq({ model: "text", system: "s", user: "u" }).catch((e) => `${e.message} ${e.seconds ?? ""}`.trim());
+    return { models, ask };
+  };
+  const yes: [number, object] = [200, { choices: [{ finish_reason: "stop", message: { content: "ok" } }] }], limit = (s: number): [number, object, HeadersInit] => [429, {}, { "retry-after": String(s) }];
+  it("asks the main model once, and no other", async () => { const g = await asked(yes); expect(await g.ask()).toBe("ok"); expect(g.models).toEqual(["openai/gpt-oss-120b"]); });
+  it("uses the second at a limit, without asking the first again until it’s over", async () => {
+    const g = await asked(limit(600), yes, yes); expect([await g.ask(), await g.ask()]).toEqual(["ok", "ok"]);
+    expect(g.models).toEqual(["openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-20b"]);
+  });
+  it("says the shortest wait when both are at their limit, and then stops asking", async () => {
+    const g = await asked(limit(600), limit(90)); expect(await g.ask()).toBe("Groq is busy 90"); expect(await g.ask()).toBe("Groq is busy 90"); expect(g.models).toHaveLength(2);
+  });
+});
 
 describe("rules before any AI", () => {
   const rule = (label: string, out: boolean, past: Parameters<typeof byRules>[1] = [], hint?: string) => { const r = byRules(seen({ label, out, ...(hint && { hint }) }), past, budgets, savings); return r && [r.kind, r.category, r.by]; };

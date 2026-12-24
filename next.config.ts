@@ -16,6 +16,17 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Room for a 4 MB receipt. src/lib/receipts.ts checks the size and type.
   experimental: { serverActions: { bodySizeLimit: "4.5mb" } },
+  // Photos are read by a separate worker that loads its own files, which the build can't see.
+  serverExternalPackages: ["tesseract.js"],
+  outputFileTracingIncludes: {
+    "/*": [
+      "node_modules/@tesseract.js-data/eng/4.0.0_best_int/*",
+      "node_modules/tesseract.js/src/**/*",
+      "node_modules/.pnpm/tesseract.js@*/node_modules/*",
+      "node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/{package.json,*lstm.js,*lstm.wasm}",
+      "node_modules/.pnpm/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect,zlibjs}@*/node_modules/*/**/*",
+    ],
+  },
   turbopack: {
     rules: { "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" } },
   },

@@ -89,6 +89,7 @@ export function checkDraft(d: Draft, known: Known, others: Draft[] = []): Warnin
   if (e.cents === null) add({ code: "amount", text: "The amount couldn’t be read.", fix: edit("Enter it") });
   if (!e.day) { if (!later) add({ code: "day", text: "The date couldn’t be read.", fix: edit("Enter it") }); else add({ code: "day", text: "There’s no due date.", fix: edit("Enter it") }); }
   else if (seen.doubts.includes("day") && e.day === seen.day) add({ code: "day", text: `The date can be read two ways. Is it ${shortDay(e.day)}?`, fix: edit("Change it"), ok: "Yes" });
+  else if (seen.doubts.includes("said") && e.day === seen.day && e.day >= known.openedOn) add({ code: "day", text: `The screen says “Today” or “Yesterday”, not a date. Was it ${shortDay(e.day)}?`, fix: edit("Change it"), ok: "Yes" });
   else if (!later && e.day > known.today) add({ code: "day", text: "This date hasn’t come yet. Check it, or make it a bill to pay later.", fix: edit("Change it") });
   else if (!later && e.day < known.openedOn) add({ code: "day", text: `This is from before ${shortDay(known.openedOn)}, so it’s already in your opening balance.`, fix: { do: "discard", text: "Discard it" } });
   else if (d.source === "statement" && e.day === known.openedOn) add({ code: "first-day", text: "This was on the day you entered your opening balance. If it was already in that balance, discard it.", fix: { do: "discard", text: "Discard it" }, ok: "Count it" });

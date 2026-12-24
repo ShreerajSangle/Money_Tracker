@@ -170,6 +170,26 @@ await run(110, async (db) => {
   await press(me, "Remove blurry.png"); await card.waitFor({ state: "detached" });
   step("blurry, undated, foreign, hostile and multi-payment photos, and an unpaid bill, all end safely");
 
+  // A bank screen, read by the app itself ---------------------------------------
+  const drawn = async (name, rows) => ({ name, mimeType: "image/png", buffer: Buffer.from(await me.evaluate((rows) => {
+    const c = Object.assign(document.createElement("canvas"), { width: 740, height: 160 + rows.length * 80 }), x = c.getContext("2d"); x.fillStyle = "white"; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "#111"; x.font = "32px Arial";
+    rows.forEach(([left, right], i) => { x.textAlign = "left"; x.fillText(left, 60, 90 + i * 80); x.textAlign = "right"; x.fillText(right, 690, 90 + i * 80); });
+    return c.toDataURL().split(",")[1];
+  }, rows), "base64") });
+  const shops = [["Penneys", "9.00"], ["Starbucks", "4.85"], ["Boojum", "11.50"]], count = (kind) => state.sent.filter((s) => s.kind === kind).length;
+  const looks = count("photo"), reads = count("read"), saved = await balance();
+  state.read.set("Today", { payments: shops.map(([name, total], i) => payment({ name, total, date: i ? "18:22" : null, category: "Clothing" })) });
+  state.read.set("Spent lately", { payments: shops.map(([name, total]) => payment({ name, total, category: "Clothing" })) });
+  await add([await drawn("bank.png", [["Today", ""], ...shops.map(([n, a]) => [n, `-€${a}`])]), await drawn("undated.png", [["Spent lately", ""], ...shops.map(([n, a]) => [n, `€${a.replace(".", ".")}`])])]);
+  await me.getByRole("link", { name: "Go to review" }).click(); await sheet.waitFor({ state: "detached" });
+  await idle(); assert.deepEqual([count("photo") - looks, count("read") - reads], [0, 2], "the pictures stay here, and each is one question");
+  await see(me, "3 entries from one photo say"); await see(me, "3 entries from one photo have no date."); await shot(me, "bank-screens", { fullPage: true });
+  await press(me, "Yes, for all 3"); await settles(() => one("select count(*)::int from drafts where status = 'pending' and 'day' = any(dismissed) and entry ->> 'day' = $1", today), 3, "one press settles the day for the whole photo");
+  await card.getByLabel("3 entries from one photo have no date. When were they?").fill(yesterday); await press(me, "Use for all 3");
+  await settles(() => one("select count(*)::int from drafts where status = 'pending' and entry ->> 'day' is null"), 0, "one date fills them all"); assert.equal(await balance(), saved);
+  for (let left = await pending(); left > 0; left--) { await card.getByRole("button", { name: /^Discard / }).first().click(); await settles(pending, left - 1); }
+  step("bank screens are read without sending the picture, and their days are settled in one press");
+
   // Groq at its limit, down, or talking nonsense
   state.trouble.push({ status: 429, headers: { "retry-after": "5" } }); state.photos.push(`LATER SHOP\n${dmy(yesterday)}\nTotal €3.00`);
   state.read.set("LATER SHOP", { payments: [payment({ name: "LATER SHOP", date: dmy(yesterday), total: "€3.00", category: "Clothing" })] });

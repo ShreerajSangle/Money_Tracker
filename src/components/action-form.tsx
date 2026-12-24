@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import type { MoneyState } from "@/lib/money/record";
 
-const CloseSheet = createContext<(() => void) | null>(null);
+export const CloseSheet = createContext<(() => void) | null>(null);
 const show = (el: HTMLDialogElement | null) => {
   if (!el || el.open) return;
   el.showModal();
