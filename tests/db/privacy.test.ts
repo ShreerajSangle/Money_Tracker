@@ -1,6 +1,6 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { as, cleared, freshDatabase, joining, nowSeconds, type Session } from "./harness";
+import { as, cleared, freshDatabase, joining, moneySeed, nowSeconds, type Session } from "./harness";
 
 const owner = "00000000-0000-4000-8000-000000000001";
 const ana = "00000000-0000-4000-8000-000000000002";
@@ -19,24 +19,7 @@ beforeAll(async () => {
       ('${owner}', 'Owner', 'owner', 'active', now() - interval '1 day'),
       ('${ana}', 'Ana', 'member', 'active', now() - interval '1 day'),
       ('${ben}', 'Ben', 'member', 'active', now() - interval '1 day');
-    insert into settings (user_id, payday_weekday, pay_anchor) select user_id, 5, '2026-12-18' from members;
-    insert into categories (user_id, name) select user_id, 'Food' from members;
-    insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on)
-      select user_id, 'spending', -450, 'Coffee', id, '2026-12-22' from categories;
-    insert into categories (user_id, name) select user_id, 'Fun' from members;
-    insert into budget_moves (user_id, period_start, from_category, to_category, amount_cents)
-      select a.user_id, '2026-12-01', a.id, b.id, 500 from categories a join categories b on a.user_id = b.user_id and a.name = 'Food' and b.name = 'Fun';
-    insert into bills (user_id, name, amount_cents, first_due) select user_id, 'Phone', 2800, '2026-12-23' from members;
-    insert into goals (user_id, name, target_cents) select user_id, 'Trip', 90000 from members;
-    insert into debts (user_id, name, borrowed_cents, start_cents, payment_cents, first_due) select user_id, 'Card', 50000, 40000, 5000, '2027-01-04' from members;
-    insert into transactions (user_id, kind, delta_cents, label, bill_id, due_on, occurred_on)
-      select user_id, 'bill', -2800, 'Phone', id, '2026-12-23', '2026-12-22' from bills;
-    insert into savings (user_id, name) select user_id, 'Backup' from members;
-    insert into transactions (user_id, kind, delta_cents, label, savings_id, occurred_on) select user_id, 'savings', -10000, 'Backup', id, '2026-12-22' from savings;
-    insert into transactions (id, user_id, kind, delta_cents, label, total_cents, people, occurred_on)
-      select overlay(user_id::text placing '9' from 1)::uuid, user_id, 'spending', -2500, 'Electricity', 10000, 4, '2026-12-22' from members;
-    insert into transactions (user_id, kind, delta_cents, label, shared_id, occurred_on)
-      select user_id, 'lent', -7500, 'Electricity', id, occurred_on from transactions where people = 4;
+    ${moneySeed}
     insert into storage.objects (bucket_id, name) select 'receipts', user_id || '/a.jpg' from members;
   `);
 });

@@ -21,6 +21,24 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 
    Open the link it prints, choose a password, connect your authenticator, then enter what you already have, your budgets and your pay schedule. If you ever lose every device, run it with `--recover` instead.
 
+## Back up
+
+Supabase's free plan keeps no backups, so save one yourself, weekly if you can:
+
+```bash
+pnpm backup
+```
+
+It asks for the secret key and a passphrase, then saves one encrypted file in `Documents/Money tracker backups` and opens it again to check it. It holds everyone's records and receipts. Keep the passphrase in a password manager: without it, nobody can open the file.
+
+To restore, follow "Connect Supabase" steps 1 to 3 for a **new, empty** project, then:
+
+```bash
+pnpm backup:restore "path/to/file.backup"
+```
+
+It prints your own link to get back in. Supabase never gives out passwords or authenticators, so everyone sets those up again: reset each person's access from Admin and send them the new link. A project that already has people in it is refused.
+
 ## Run
 
 | Command | What it does |
@@ -49,5 +67,6 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 ## Rules to keep
 
 - Every money table needs the "own rows" and "cleared only" policies. Copy them from the first migration.
-- `src/lib/supabase/admin.ts` must never read a money table.
+- `src/lib/supabase/admin.ts` must never read a money table. Only `scripts/backup.mjs` does, on your own computer.
+- A new table must be added to the list in `scripts/backup.mjs`. A test fails until it is.
 - Every page and action starts with `requireMember()` or `requireOwner()`.

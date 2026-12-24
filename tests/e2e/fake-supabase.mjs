@@ -99,10 +99,10 @@ export async function startFakeSupabase(port, secretKey, demo) {
   }
 
   // Files, guarded by the real storage rules from the migration.
-  async function storage(req, path, raw, claims) {
+  async function storage(req, path, raw, claims, admin) {
     return db.transaction(async (tx) => {
       await tx.query("select set_config('request.jwt.claims', $1, true)", [claims ? JSON.stringify(claims) : ""]);
-      await tx.exec(`set local role ${claims ? "authenticated" : "anon"}`);
+      await tx.exec(`set local role ${admin ? "service_role" : claims ? "authenticated" : "anon"}`);
       const [bucket, ...rest] = path.split("/"), name = decodeURIComponent(rest.join("/"));
       if (req.method === "POST") { await tx.query("insert into storage.objects (bucket_id, name, content, mime) values ($1, $2, $3, $4)", [bucket, name, raw, req.headers["content-type"]]); return { status: 200, body: { Key: path, Id: randomUUID() } }; }
       if (req.method === "DELETE") { await tx.query("delete from storage.objects where bucket_id = $1 and name = any($2)", [bucket, JSON.parse(raw).prefixes]); return { status: 200, body: [] }; }
@@ -144,7 +144,16 @@ export async function startFakeSupabase(port, secretKey, demo) {
         return { status: 200, body: { ...publicUser(u), hashed_token: token, verification_type: body.type, action_link: "", email_otp: "", redirect_to: "" } };
       }
       const [, , , id, , factor] = path.split("/");
+      if (!id && req.method === "GET") return { status: 200, body: { users: url.searchParams.get("page") === "1" ? [...users.values()].map(publicUser) : [] } };
+      if (!id) {
+        if ([...users.values()].some((x) => x.id === body.id || x.email === body.email)) return fail(422, "email_exists");
+        const made = { id: body.id, email: body.email, password: body.password, banned: !!body.ban_duration, factors: [], created_at: new Date().toISOString() };
+        users.set(made.id, made);
+        await db.query("insert into auth.users (id, email) values ($1, $2)", [made.id, made.email]);
+        return { status: 200, body: publicUser(made) };
+      }
       const u = users.get(id);
+      if (req.method === "DELETE" && !factor) { users.delete(id); await db.query("delete from auth.users where id = $1", [id]); return { status: 200, body: {} }; }
       if (path.includes("/factors")) {
         if (req.method === "DELETE") u.factors = u.factors.filter((f) => f.id !== factor);
         return { status: 200, body: req.method === "DELETE" ? { id: factor } : publicUser(u).factors };
@@ -180,7 +189,7 @@ export async function startFakeSupabase(port, secretKey, demo) {
     const admin = req.headers.apikey === secretKey;
     const claims = token.split(".").length === 3 ? JSON.parse(Buffer.from(token.split(".")[1], "base64url")) : null;
     let out;
-    try { out = files ? await storage(req, url.pathname.replace("/storage/v1/object/", ""), raw, claims) : url.pathname.startsWith("/rest/") ? await rest(req, url, body, claims, admin) : await auth(req, url.pathname.replace("/auth/v1", ""), url, body, claims, admin); }
+    try { out = files ? await storage(req, url.pathname.replace("/storage/v1/object/", ""), raw, claims, admin) : url.pathname.startsWith("/rest/") ? await rest(req, url, body, claims, admin) : await auth(req, url.pathname.replace("/auth/v1", ""), url, body, claims, admin); }
     catch (e) { console.error("fake supabase:", req.method, url.pathname, e); out = fail(500, "fake_crashed"); }
     if (out.file) { res.writeHead(200, { "content-type": out.file.mime }); return res.end(out.file.content); }
     res.writeHead(out.status, { "content-type": "application/json", "x-supabase-api-version": "2024-01-01" });

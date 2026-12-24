@@ -11,7 +11,7 @@ if (!SUPABASE_URL || !SUPABASE_SECRET_KEY || !SITE_URL) {
 }
 const db = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 const ok = ({ data, error }) => { if (error) { console.error(error.message); process.exit(1); } return data; };
-const show = (type, token) => console.log(`\nOpen this once, within 24 hours. Don't share it:\n\n${SITE_URL.replace(/\/$/, "")}/welcome#${type}.${token}\n`);
+const show = (type, token) => console.log(`\nOpen this once, within the hour. Don't share it:\n\n${SITE_URL.replace(/\/$/, "")}/welcome#${type}.${token}\n`);
 
 const [first, name] = process.argv.slice(2);
 const owner = ok(await db.from("members").select("user_id").eq("role", "owner").maybeSingle());
