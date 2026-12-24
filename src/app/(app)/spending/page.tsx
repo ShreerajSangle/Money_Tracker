@@ -11,7 +11,7 @@ import { Amount, CategorySelect, EditSheet, QuickAdd, RemoveMovement, Select, Sh
 import { PageHead } from "@/components/page-head";
 import { ReceiptField } from "@/components/receipt-field";
 import { addDays, addMonths, daysBetween } from "@/lib/money/dates";
-import { amountText, euro, euroRound, longDay, monthName, plural, shortDay, weekdayName } from "@/lib/money/format";
+import { amountText, longDay, monthName, plural, shortDay, weekdayName } from "@/lib/money/format";
 import { nextToUsual, WEEKS_NEEDED } from "@/lib/money/habits";
 import { loadMoney, movementColumns, type Movement } from "@/lib/money/load";
 
@@ -20,6 +20,7 @@ const PER_PAGE = 25;
 
 export default async function Page({ searchParams }: PageProps<"/spending">) {
   const [m, query] = await Promise.all([loadMoney("/spending"), searchParams]);
+  const { money, moneyRound } = m;
   const { today, budgets } = m, monthly = query.view === "month", per = monthly ? "month" : "week", start = monthly ? m.month : m.week;
   const q = typeof query.q === "string" ? query.q.trim().slice(0, 60) : "";
   const budget = budgets.find((b) => b.id === query.budget);
@@ -59,9 +60,9 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
   return (
     <>
       <PageHead today={today}
-        title={spentCents ? `${euro(spentCents)} spent this ${per}.` : `Nothing spent this ${per}.`}
+        title={spentCents ? `${money(spentCents)} spent this ${per}.` : `Nothing spent this ${per}.`}
         remark={goes[0] ? (goes[0].cents * 2 > spentCents ? `Most of it on ${goes[0].name.toLowerCase()}.` : `${goes[0].name} leads so far.`) : "A quiet start."}
-        facts={[<><b>{euro(spentToday)}</b> today</>, <>About <b>{euroRound(spentCents / (daysBetween([start, m.openedOn].sort().at(-1)!, today) + 1))}</b> a day</>, <>Counting since <b>{monthly ? shortDay(start) : weekdayName(start)}</b></>, ...(billCents ? [<><b>{euro(billCents)}</b> of bills paid, <b>{euro(spentCents + billCents)}</b> in all</>] : [])]}
+        facts={[<><b>{money(spentToday)}</b> today</>, <>About <b>{moneyRound(spentCents / (daysBetween([start, m.openedOn].sort().at(-1)!, today) + 1))}</b> a day</>, <>Counting since <b>{monthly ? shortDay(start) : weekdayName(start)}</b></>, ...(billCents ? [<><b>{money(billCents)}</b> of bills paid, <b>{money(spentCents + billCents)}</b> in all</>] : [])]}
         action={(
           <nav aria-label="Week or month" className="flex gap-1.5">
             <Link href="/spending" scroll={false} className="chip" aria-current={!monthly}>This week</Link>
@@ -71,13 +72,13 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
       />
       <div className="grid gap-5 lg:grid-cols-4">
         <Card title="Add spending" icon={Plus} tone="umber"><QuickAdd choices={choices} today={today} since={m.openedOn} lastPeople={m.lastPeople} /></Card>
-        <Card title="Day by day" icon={ChartColumn} tone="burgundy" className="lg:col-span-2" badge={<Badge>{plural(days.filter((d) => d.cents === 0).length, "day")} at €0</Badge>}>
+        <Card title="Day by day" icon={ChartColumn} tone="burgundy" className="lg:col-span-2" badge={<Badge>{plural(days.filter((d) => d.cents === 0).length, "day")} at {money(0)}</Badge>}>
           <div className="mb-6 flex flex-wrap items-end gap-x-4 gap-y-2">
-            <DotNumber value={euroRound(biggest.cents)} className="h-11" />
+            <DotNumber value={moneyRound(biggest.cents)} className="h-11" />
             <p className="text-soft">{biggest.cents ? <>on your biggest day,<br />{biggest.day === today ? "today" : longDay(biggest.day)}</> : "so far"}</p>
           </div>
           <div className="mt-auto">
-            <Bars label={`Spending on each of the last ${days.length} days. The most was ${euro(biggest.cents)}, on ${longDay(biggest.day)}.`}
+            <Bars money={money} label={`Spending on each of the last ${days.length} days. The most was ${money(biggest.cents)}, on ${longDay(biggest.day)}.`}
               bars={days.map((d) => ({ key: d.day, name: monthly && Number(d.day.slice(8)) % 5 && d.day !== m.month ? "" : String(Number(d.day.slice(8))), title: shortDay(d.day), cents: d.cents, strong: d.day >= m.week }))} />
           </div>
           {days.some((d) => d.day < m.week) && <p className="small mt-3 text-soft">Bright bars are this week.</p>}
@@ -85,19 +86,19 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
         <Card title={monthly ? "Next to last month" : "Next to usual"} icon={Gauge} tone="midnight" badge={usual && <Badge good={gap <= 0}>{monthly ? (gap > 0 ? "Higher" : "Lower") : gap > 0 ? "Above usual" : "Below usual"}</Badge>}>
           {usual ? (
             <>
-              <DotNumber value={euroRound(Math.abs(gap))} className="h-11 self-start" />
+              <DotNumber value={moneyRound(Math.abs(gap))} className="h-11 self-start" />
               <p className="mb-8 mt-3 text-soft">{gap > 0 ? "more" : "less"} than {monthly ? `by ${shortDay(sameDay)}` : `usual by ${weekdayName(today)}`}</p>
-              <div className="mt-auto"><Compare color="var(--coin)" rows={[{ name: monthly ? monthName(lastMonth) : "Usually", text: euro(usual.usualCents), value: usual.usualCents }, { name: "So far", text: euro(usual.nowCents), value: usual.nowCents }]} /></div>
+              <div className="mt-auto"><Compare color="var(--coin)" rows={[{ name: monthly ? monthName(lastMonth) : "Usually", text: money(usual.usualCents), value: usual.usualCents }, { name: "So far", text: money(usual.nowCents), value: usual.nowCents }]} /></div>
             </>
           ) : monthly ? <Empty title="Nothing to compare yet.">After one full month of records, this shows whether you’re spending more or less than the month before.</Empty> : <Learning weeks={m.weeks.length} />}
         </Card>
 
         {(m.owed.length > 0 || repaid.length > 0) && (
-          <Card title="Owed to you" icon={HandCoins} tone="moss" className="lg:col-span-4" badge={<Badge>{euro(m.owed.reduce((n, o) => n + o.owed_cents, 0))}</Badge>}>
+          <Card title="Owed to you" icon={HandCoins} tone="moss" className="lg:col-span-4" badge={<Badge>{money(m.owed.reduce((n, o) => n + o.owed_cents, 0))}</Badge>}>
             <ul className="grid gap-x-10 md:grid-cols-2">
               {m.owed.map((o) => (
                 <li key={o.shared_id} className="flex items-center gap-3 border-b border-line py-2">
-                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{o.label}</p><p className="small text-soft">{euro(o.owed_cents)} still owed, of {euro(o.total_cents)} on {shortDay(o.occurred_on)}</p></div>
+                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{o.label}</p><p className="small text-soft">{money(o.owed_cents)} still owed, of {money(o.total_cents)} on {shortDay(o.occurred_on)}</p></div>
                   <Sheet title={`Paid back for ${o.label}`} label={`Record money back for ${o.label}`} className="button button-quiet" trigger="Paid back">
                     <ActionForm action={recordRepayment} hidden={{ id: o.shared_id }} submit="Record it"><Amount label="How much came back" name="amount" defaultValue={amountText(o.owed_cents)} hint="It returns to your balance. It isn’t counted as income." required /></ActionForm>
                   </Sheet>
@@ -105,8 +106,8 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
               ))}
               {repaid.map((t) => (
                 <li key={t.id} className="flex items-center gap-3 border-b border-line py-2">
-                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{euro(t.delta_cents)} paid back, {dayLabel(t.occurred_on, today)}</p></div>
-                  <RemoveMovement id={t.id} label={`Undo ${euro(t.delta_cents)} back for ${t.label}`}><Undo2 aria-hidden size={18} /></RemoveMovement>
+                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{money(t.delta_cents)} paid back, {dayLabel(t.occurred_on, today)}</p></div>
+                  <RemoveMovement id={t.id} label={`Undo ${money(t.delta_cents)} back for ${t.label}`}><Undo2 aria-hidden size={18} /></RemoveMovement>
                 </li>
               ))}
             </ul>
@@ -132,9 +133,9 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
                 return (
                   <li key={t.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 py-2 sm:grid-cols-[auto_1fr_9rem_5.5rem_auto]">
                     <ItemIcon icon={b?.icon} color={b?.color} />
-                    <div className="min-w-0"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{dayLabel(t.occurred_on, today)}{t.total_cents !== null && `, your share of ${euro(t.total_cents)}`}</p></div>
+                    <div className="min-w-0"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{dayLabel(t.occurred_on, today)}{t.total_cents !== null && `, your share of ${money(t.total_cents)}`}</p></div>
                     <div className="max-sm:col-span-2 max-sm:col-start-1 max-sm:row-start-2"><CategorySelect payment={t.id} value={t.category_id ?? ""} label={t.label} choices={choices} /></div>
-                    <p className="text-right font-semibold">{euro(-t.delta_cents)}</p>
+                    <p className="text-right font-semibold">{money(-t.delta_cents)}</p>
                     <div className="flex justify-end sm:min-w-33">
                       {t.receipt_path && <a href={`/receipts/${t.id}`} target="_blank" rel="noreferrer" className="icon-button" aria-label={`Receipt for ${t.label}`}><Paperclip aria-hidden size={16} /></a>}
                       <EditSheet title="Edit payment" name={t.label}>
@@ -147,7 +148,7 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
                         </ActionForm>
                         {t.receipt_path && <ActionForm action={removeReceipt} hidden={{ id: t.id }} ask="Delete this photo or PDF? The payment stays." className="mt-3 grid gap-2" submit="Delete the photo or PDF" buttonClass="button button-quiet" />}
                       </EditSheet>
-                      <RemoveMovement id={t.id} label={`Delete ${t.label}`} ask={t.people ? `Delete ${t.label}? Your share, and anything lent or paid back on it, is undone too.` : `Delete ${t.label}, ${euro(-t.delta_cents)}? The money goes back into your balance.`} />
+                      <RemoveMovement id={t.id} label={`Delete ${t.label}`} ask={t.people ? `Delete ${t.label}? Your share, and anything lent or paid back on it, is undone too.` : `Delete ${t.label}, ${money(-t.delta_cents)}? The money goes back into your balance.`} />
                     </div>
                   </li>
                 );
@@ -162,7 +163,7 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
           )}
         </Card>
         <Card title="Where it goes" icon={ChartPie} className="self-start" badge={<Badge>This {per}</Badge>}>
-          {goes.length ? <Split parts={goes} label={`This ${per}’s spending by budget. ${goes[0].name} is the largest.`} /> : <Empty title="Nothing to split yet." />}
+          {goes.length ? <Split money={money} parts={goes} label={`This ${per}’s spending by budget. ${goes[0].name} is the largest.`} /> : <Empty title="Nothing to split yet." />}
         </Card>
       </div>
     </>

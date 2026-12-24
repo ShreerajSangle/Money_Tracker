@@ -26,6 +26,20 @@ export const phoneSize = { viewport: { width: 390, height: 844 }, deviceScaleFac
 export const at = (page, path) => page.waitForURL((u) => u.pathname === path);
 export const step = (name) => console.log("ok  ", name);
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+/** Fills the three setup steps. `pay` answers the last one. */
+export async function setUp(page, { currency = "Euro, €", main, others = [], budgets = {}, pay }) {
+  await page.getByLabel("Your currency").selectOption({ label: currency });
+  await page.getByLabel("In your main account").fill(main);
+  for (const [i, [name, holds]] of others.entries()) {
+    await press(page, "Add another account");
+    const row = page.getByRole("group", { name: `Account ${i + 2}` });
+    await row.getByLabel("Account", { exact: true }).fill(name); await row.getByLabel("In it now").fill(holds);
+  }
+  await shot(page, "setup-1", { fullPage: true }); await press(page, "Continue"); await page.getByText("Step 2 of 3.").waitFor();
+  for (const [name, limit] of Object.entries(budgets)) await page.getByLabel(name).fill(limit);
+  await shot(page, "setup-2", { fullPage: true }); await press(page, "Continue"); await page.getByText("Step 3 of 3.").waitFor();
+  await pay(); await shot(page, "setup-3", { fullPage: true });
+}
 export const shot = async (page, name, options = {}) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: `${shots}/${name}.png`, ...options }).catch((e) => console.warn("no picture:", name, e.message.split("\n")[0])); } };
 
 export async function join(page, link, password) {

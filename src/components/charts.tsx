@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { daysBetween } from "@/lib/money/dates";
-import { euro, percent, shortDay } from "@/lib/money/format";
+import { percent, shortDay, type MoneyText } from "@/lib/money/format";
 import type { Point } from "@/lib/money/plan";
 
 export function Bar({ value, of, color = "var(--ink)", label }: { value: number; of: number; color?: string; label: string }) {
@@ -13,7 +13,7 @@ export function Bar({ value, of, color = "var(--ink)", label }: { value: number;
 }
 
 /** Parts of a whole, in one bar with a list of names and amounts under it. */
-export function Split({ parts, label }: { parts: { name: string; cents: number; color: string }[]; label: string }) {
+export function Split({ parts, label, money }: { money: MoneyText; parts: { name: string; cents: number; color: string }[]; label: string }) {
   const whole = parts.reduce((n, p) => n + p.cents, 0);
   return (
     <div>
@@ -24,7 +24,7 @@ export function Split({ parts, label }: { parts: { name: string; cents: number; 
         {parts.map((p) => (
           <li key={p.name} className="flex items-center gap-2.5">
             <svg aria-hidden width="12" height="12" className="shrink-0"><rect width="12" height="12" rx="3" fill={p.color} /></svg>
-            <span className="min-w-0 flex-1 truncate">{p.name}</span><span className="font-semibold">{euro(p.cents)}</span>
+            <span className="min-w-0 flex-1 truncate">{p.name}</span><span className="font-semibold">{money(p.cents)}</span>
           </li>
         ))}
       </ul>
@@ -32,12 +32,12 @@ export function Split({ parts, label }: { parts: { name: string; cents: number; 
   );
 }
 
-export function Ring({ parts, of, children }: { parts: { name: string; cents: number; color: string }[]; of: number; children: ReactNode }) {
+export function Ring({ parts, of, children, money }: { money: MoneyText; parts: { name: string; cents: number; color: string }[]; of: number; children: ReactNode }) {
   const spent = parts.reduce((n, p) => n + p.cents, 0), whole = Math.max(of, spent, 1);
   const shown = parts.filter((p) => p.cents > 0);
   return (
     <div className="relative mx-auto grid size-52 place-items-center text-center">
-      <svg viewBox="0 0 120 120" role="img" aria-label={`${euro(spent)} of ${euro(of)} spent`} className="absolute inset-0 -rotate-90">
+      <svg viewBox="0 0 120 120" role="img" aria-label={`${money(spent)} of ${money(of)} spent`} className="absolute inset-0 -rotate-90">
         <circle cx="60" cy="60" r="52" fill="none" stroke="var(--well)" strokeWidth="11" />
         {shown.map((p, i) => {
           const before = shown.slice(0, i).reduce((n, q) => n + q.cents, 0);
@@ -50,12 +50,12 @@ export function Ring({ parts, of, children }: { parts: { name: string; cents: nu
   );
 }
 
-export function Bars({ bars, label }: { bars: { key: string; name: string; cents: number; strong?: boolean; title?: string }[]; label: string }) {
+export function Bars({ bars, label, money }: { money: MoneyText; bars: { key: string; name: string; cents: number; strong?: boolean; title?: string }[]; label: string }) {
   const most = Math.max(1, ...bars.map((b) => b.cents));
   return (
     <div role="img" aria-label={label} className={`flex h-44 items-end ${bars.length > 20 ? "gap-0.5" : "gap-1.5"}`}>
       {bars.map((b) => (
-        <div key={b.key} title={`${b.title ?? b.name}: ${euro(b.cents)}`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2">
+        <div key={b.key} title={`${b.title ?? b.name}: ${money(b.cents)}`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2">
           <div className="w-full max-w-10 rounded-md" style={{ height: `${Math.max(1.5, (b.cents / most) * 82)}%`, background: b.strong ? "var(--ink)" : "color-mix(in oklab, var(--ink) 38%, transparent)" }} />
           <span className={`small ${b.strong ? "font-semibold" : "text-soft"}`}>{b.name || "\u00a0"}</span>
         </div>

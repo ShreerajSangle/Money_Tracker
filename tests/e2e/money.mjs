@@ -1,7 +1,7 @@
 // Sets up money, records things, and checks that every screen agrees. Set SHOTS=<folder> for pictures.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { at, join, ownerLink, phoneSize, press, run, shot, site, step, visitor } from "./app.mjs";
+import { at, join, ownerLink, phoneSize, press, run, setUp, shot, site, step, visitor } from "./app.mjs";
 
 const pages = ["", "spending", "spending?view=month", "budgets", "budgets?view=year", "bills", "goals", "debts", "reports", "account"];
 const file = (p) => p.replace("?view=", "-") || "overview";
@@ -18,15 +18,16 @@ await run(170, async (db) => {
   const me = await visitor();
   await join(me, await ownerLink(), "correct horse battery staple");
   for (const p of pages.filter((p) => p !== "account")) { await me.goto(`${site}/${p}`); await at(me, "/start"); }
-  await me.getByLabel("In your bank right now").fill("lots");
-  await me.getByLabel("How often you’re paid").selectOption("weekly"); await me.getByLabel("Payday", { exact: true }).selectOption(String(payday));
-  await me.getByLabel("A typical pay").fill("450");
-  await me.getByLabel("Cushion").fill("100");
-  await me.getByLabel("Food").fill("320"); await me.getByLabel("Fun").fill("120");
-  await press(me, "Start tracking"); await see(me, "Enter your bank balance as a number");
-  assert.equal(await me.getByLabel("Food").inputValue(), "320", "typing is kept after a mistake");
-  await me.getByLabel("In your bank right now").fill("620");
-  await shot(me, "start", { fullPage: true });
+  await press(me, "Continue"); assert.equal(await me.getByText("Step 1 of 3.").count(), 1, "a currency has to be chosen");
+  await me.getByLabel("Your currency").selectOption({ label: "Euro, €" }); await me.getByLabel("In your main account").fill("lots");
+  await press(me, "Continue"); await see(me, "Enter amounts as numbers");
+  await setUp(me, { main: "620", budgets: { Food: "320", Fun: "120" }, pay: async () => {
+    await me.getByLabel("How often you’re paid").selectOption("weekly"); await me.getByLabel("Payday", { exact: true }).selectOption(String(payday));
+    await me.getByLabel("A typical pay").fill("lots"); await me.getByLabel("Cushion").fill("100");
+  } });
+  await press(me, "Start tracking"); await me.getByRole("alert").filter({ visible: true }).first().waitFor();
+  await press(me, "Back"); assert.equal(await me.getByLabel("Food").inputValue(), "320", "typing is kept after a mistake"); await press(me, "Continue");
+  await me.getByLabel("How often you’re paid").selectOption("weekly"); await me.getByLabel("Payday", { exact: true }).selectOption(String(payday)); await me.getByLabel("A typical pay").fill("450"); await me.getByLabel("Cushion").fill("100");
   await press(me, "Start tracking"); await at(me, "/");
   await see(me, "You can spend €173 a day."); // (620 − 100) ÷ 3
   await shot(me, "empty-overview", { fullPage: true });
@@ -102,7 +103,7 @@ await run(170, async (db) => {
     select m.user_id, 'income', 45000 + n * 500, 'Pay', $1::date + 3 - 7 * n, $1::date + 3 - 7 * n from members m, generate_series(2, 11) n`, [today]);
   await me.goto(site); await see(me, "Did your pay arrive?");
   const before = await balance(db);
-  await me.getByLabel("What you received").fill("437.20"); await shot(me, "payday"); await press(me, "Add my pay");
+  await me.getByLabel("What you received").fill("437.20"); await shot(me, "payday"); await press(me, "Add my salary");
   await settles(() => balance(db), before + 43720, "pay counted once confirmed");
   await quick.waitFor();
   step("pay counts only once it is confirmed");
@@ -177,7 +178,7 @@ await run(170, async (db) => {
   const phone = await visitor(phoneSize);
   await phone.context().addCookies(await me.context().cookies());
   for (const p of pages) { await open(phone, p); await shot(phone, `phone-${file(p)}`, { fullPage: true }); }
-  await phone.goto(`${site}/bills`); await phone.getByRole("button", { name: "Add spending or pay" }).click();
+  await phone.goto(`${site}/bills`); await phone.getByRole("button", { name: "Add spending, salary or a transfer" }).click();
   await phone.getByRole("dialog").waitFor(); await phone.keyboard.type("bus 2"); // the box is ready without another tap
   await shot(phone, "phone-add");
   await phone.getByRole("dialog").getByRole("button", { name: "Add spending" }).click(); await phone.getByRole("dialog").waitFor({ state: "detached" });

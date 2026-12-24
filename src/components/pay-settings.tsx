@@ -19,7 +19,7 @@ export function PaySettings({ cadence: now, payday, next, typical, cushion }: { 
         <Field label="Your next payday" name="next" type="date" defaultValue={next} required hint={cadence === "monthly" ? "Paid on the last day? Choose the 31st, and shorter months are handled for you." : undefined} />
       )}
       {cadence === "irregular"
-        ? <p className="small text-soft">We’ll plan one week at a time. Add pay whenever it arrives.</p>
+        ? <p className="small text-soft">We’ll plan one week at a time. Add your salary whenever it arrives.</p>
         : cadence && <Amount label="A typical pay" name="typical" defaultValue={typical} placeholder="450" hint="Only used to look ahead. You enter what really arrived." />}
       <Amount label="Cushion" name="cushion" defaultValue={cushion} placeholder="100" hint="Money you never want to dip below. It’s left out of what you can spend." />
     </>

@@ -2,8 +2,8 @@
 
 import { Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { euro } from "@/lib/money/format";
 import { shareOf } from "@/lib/money/plan";
+import { useMoney } from "./currency";
 import { Field } from "./forms";
 
 export type Shared = { people: number; paidAll: boolean };
@@ -14,6 +14,7 @@ const words = {
 
 /** The whole amount is typed once. This works out one person's part of it. */
 export function ShareFields({ cents, now, lastPeople, kind = "spending" }: { cents: number | null; now?: Shared; lastPeople: number | null; kind?: keyof typeof words }) {
+  const { money } = useMoney();
   const [on, setOn] = useState(!!now), [people, setPeople] = useState(String(now?.people ?? lastPeople ?? "")), [paid, setPaid] = useState(now ? (now.paidAll ? "me" : "other") : "");
   const box = useRef<HTMLDivElement>(null);
   // Saving clears the form. Close this again too.
@@ -36,7 +37,7 @@ export function ShareFields({ cents, now, lastPeople, kind = "spending" }: { cen
             </div>
           </fieldset>
           <p aria-live="polite" className="font-medium">
-            {split ? <>Your share is {euro(split.share)} of {euro(cents!)}.{paid === "me" && ` The other ${euro(split.rest)} will be owed to you.`}</> : "Enter the full amount and we’ll work out your share."}
+            {split ? <>Your share is {money(split.share)} of {money(cents!)}.{paid === "me" && ` The other ${money(split.rest)} will be owed to you.`}</> : "Enter the full amount and we’ll work out your share."}
           </p>
         </>
       )}

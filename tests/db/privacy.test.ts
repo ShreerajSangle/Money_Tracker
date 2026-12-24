@@ -145,13 +145,17 @@ describe("money records", () => {
   });
 
   it("sets everything up at once, once, and only when cleared", async () => {
-    const setUp = `select set_up_money(5::smallint, 'weekly', '2026-12-18', 45000, 10000, 62000, '2026-12-24', 'Europe/Dublin', '[{"name":"Food","icon":"utensils","color":"burgundy","limit":8000}]')`;
+    const setUp = `select set_up_money(5::smallint, 'weekly', '2026-12-18', 45000, 10000, 62000, '2026-12-24', 'Europe/Dublin', 'GBP', '[{"name":"Backup","balance":40000},{"name":"Trips","balance":0}]', '[{"name":"Food","icon":"utensils","color":"burgundy","limit":8000}]')`;
     await expect(as(db, cleared(ana), setUp)).rejects.toThrow(/duplicate key/);
-    await db.exec(`delete from settings where user_id = '${ana}'; delete from transactions where user_id = '${ana}'; delete from categories where user_id = '${ana}'`);
+    await db.exec(`delete from settings where user_id = '${ana}'; delete from transactions where user_id = '${ana}'; delete from categories where user_id = '${ana}'; delete from savings where user_id = '${ana}'`);
     await expect(as(db, { sub: ana, aal: "aal1" }, setUp)).rejects.toThrow(/row-level security/);
     await as(db, cleared(ana), setUp);
     expect(await balance()).toBe(62000);
     expect((await run("select name, limit_cents::int, period from categories")).rows).toEqual([{ name: "Food", limit_cents: 8000, period: "monthly" }]);
+    expect((await run("select currency from settings")).rows).toEqual([{ currency: "GBP" }]);
+    expect((await run("select name, start_cents::int from savings order by created_at")).rows).toEqual([{ name: "Backup", start_cents: 40000 }, { name: "Trips", start_cents: 0 }]);
+    // Money someone already had is never income.
+    expect((await run("select * from monthly_totals where kind = 'income'")).rows).toEqual([]);
   });
 });
 
@@ -210,6 +214,51 @@ describe("savings and shared payments", () => {
   it("refuses a share bigger than the whole, or a number of people without a total", async () => {
     await expect(run("select save_spending(null, 'x', 200, null, '2026-12-22', 100, 2::smallint)")).rejects.toThrow(/shared_payment/);
     await expect(run("select save_spending(null, 'x', 100, null, '2026-12-22', null, 2::smallint)")).rejects.toThrow(/shared_payment/);
+  });
+});
+
+describe("accounts", () => {
+  const run = <T = Record<string, unknown>>(sql: string) => as<T>(db, cleared(ana), sql);
+  const bank = async () => (await run<{ n: number }>("select balance_cents::int n from bank_balance")).rows[0].n;
+  const totals = async () => (await run("select s.name, sum(in_cents)::int moved_in, sum(out_cents)::int moved_out, sum(earned_cents)::int earned, sum(corrected_cents)::int corrected from savings_totals t join savings s on s.id = t.savings_id group by s.name order by s.name")).rows;
+  const earned = async () => (await run<{ n: number }>("select coalesce(sum(total_cents), 0)::int n from monthly_totals where kind = 'income'")).rows[0].n;
+  const id = (name: string) => `(select id from savings where name = '${name}')`;
+
+  it("keeps salary, transfers and corrections apart, in the right account", async () => {
+    await run("insert into savings (name) values ('Trips')");
+    await run(`insert into transactions (kind, delta_cents, label, to_savings_id, occurred_on) values ('income', 50000, 'Salary', ${id("Backup")}, '2026-12-23')`);
+    expect(await bank()).toBe(START);
+    expect(await earned()).toBe(50000);
+    await run(`insert into transactions (kind, delta_cents, label, savings_id, to_savings_id, occurred_on) values ('savings', 20000, 'x', ${id("Backup")}, ${id("Trips")}, '2026-12-23')`);
+    await run(`insert into transactions (kind, delta_cents, label, to_savings_id, occurred_on) values ('adjustment', -150, 'x', ${id("Trips")}, '2026-12-23')`);
+    expect(await bank()).toBe(START);
+    expect(await earned()).toBe(50000);
+    expect(await totals()).toEqual([{ name: "Backup", moved_in: 10000, moved_out: 20000, earned: 50000, corrected: 0 }, { name: "Trips", moved_in: 20000, moved_out: 0, earned: 0, corrected: -150 }]);
+    await run("delete from transactions where kind = 'savings' and to_savings_id is not null");
+    expect((await totals())[0]).toMatchObject({ moved_in: 10000, moved_out: 0 });
+  });
+
+  it("holds large amounts, up to the limit", async () => {
+    await run("insert into transactions (kind, delta_cents, label, occurred_on) values ('income', 10000000000, 'Salary', '2026-12-23')");
+    await run("select save_spending(null, 'Flat', 2500000000, null, '2026-12-23', 5000000000, 2::smallint)");
+    await expect(run("insert into transactions (kind, delta_cents, label, occurred_on) values ('income', 10000000001, 'x', '2026-12-23')")).rejects.toThrow(/check/);
+    await expect(run("update savings set start_cents = 10000000001")).rejects.toThrow(/check/);
+  });
+
+  it("refuses a transfer to the same account, and a destination on anything else", async () => {
+    await expect(run(`insert into transactions (kind, delta_cents, label, savings_id, to_savings_id, occurred_on) values ('savings', 100, 'x', ${id("Backup")}, ${id("Backup")}, '2026-12-23')`)).rejects.toThrow(/savings_destination/);
+    await expect(run(`insert into transactions (kind, delta_cents, label, to_savings_id, occurred_on) values ('spending', -100, 'x', ${id("Backup")}, '2026-12-23')`)).rejects.toThrow(/savings_destination/);
+    await expect(run("update transactions set bank_cents = 5")).rejects.toThrow(/bank_cents/);
+    await expect(run("update settings set currency = 'JPY'")).rejects.toThrow(/currency/);
+  });
+
+  it("cannot pay into or move money to someone else’s account", async () => {
+    const theirs = (await db.query<{ id: string }>(`select id from savings where user_id = '${ben}'`)).rows[0].id;
+    for (const who of [ana, owner]) {
+      await expect(as(db, cleared(who), "insert into transactions (kind, delta_cents, label, to_savings_id, occurred_on) values ('income', 1, 'x', $1, '2026-12-22')", [theirs])).rejects.toThrow(/foreign key/);
+      await expect(as(db, cleared(who), "insert into transactions (kind, delta_cents, label, savings_id, to_savings_id, occurred_on) select 'savings', 1, 'x', id, $1, '2026-12-22' from savings", [theirs])).rejects.toThrow(/foreign key/);
+      expect((await as(db, cleared(who), "update savings set start_cents = 1 where id = $1", [theirs])).affectedRows ?? 0).toBe(0);
+    }
   });
 });
 

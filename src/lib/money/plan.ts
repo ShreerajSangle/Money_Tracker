@@ -72,6 +72,11 @@ export function safeToSpend({ balanceCents, cushionCents, bills, debts, goalsCen
   };
 }
 
+/** Which account a transfer left and which it reached. Null is the main account. */
+export function transferOf(t: { delta_cents: number; savings_id: string | null; to_savings_id: string | null }): { from: string | null; to: string | null } {
+  return t.delta_cents < 0 ? { from: null, to: t.savings_id } : { from: t.savings_id, to: t.to_savings_id };
+}
+
 /** Uses what is in each savings account for the items that draw on it, earliest date first. Returns what is still needed from the bank. */
 export function afterSavings<T extends { cents: number; day: Day; savingsId: string | null }>(items: T[], balances: Map<string, number>): T[] {
   const left = new Map(balances);

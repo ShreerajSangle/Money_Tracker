@@ -1,6 +1,6 @@
 // Weekly pay added up by the month, savings with rent, shared costs with receipts, and people paid in other ways.
 import assert from "node:assert/strict";
-import { at, press, run, shot, site, step, visitor } from "./app.mjs";
+import { at, press, run, setUp, shot, site, step, visitor } from "./app.mjs";
 
 const password = "correct horse battery staple", code = "123456";
 const people = [{ name: "Sam", role: "owner", email: "sam@example.com", password }, { name: "Ana", role: "member", email: "ana@example.com", password }];
@@ -25,10 +25,11 @@ await run(100, async (db) => {
   const balance = () => one("select coalesce(sum(delta_cents), 0)::int from transactions where user_id = $1", sam);
   const me = await signIn("sam@example.com"), sheet = me.getByRole("dialog");
   await go(me, "start");
-  await me.getByLabel("In your bank right now").fill("2000");
-  await me.getByLabel("How often you’re paid").selectOption("weekly");
-  await me.getByLabel("Payday", { exact: true }).selectOption(String((new Date(`${today}T00:00:00Z`).getUTCDay() + 3) % 7 || 7));
-  await me.getByLabel("Cushion").fill("0"); await me.getByLabel("Food").fill("300"); await me.getByLabel("Groceries").fill("200");
+  await setUp(me, { main: "2000", budgets: { Food: "300", Groceries: "200" }, pay: async () => {
+    await me.getByLabel("How often you’re paid").selectOption("weekly");
+    await me.getByLabel("Payday", { exact: true }).selectOption(String((new Date(`${today}T00:00:00Z`).getUTCDay() + 3) % 7 || 7));
+    await me.getByLabel("Cushion").fill("0");
+  } });
   await press(me, "Start tracking"); await at(me, "/");
   // As if it was set up well before last month.
   await db.query("update transactions set occurred_on = ($1 || '-01')::date - 40 where kind = 'opening'", [lastMonth]);
@@ -37,8 +38,8 @@ await run(100, async (db) => {
   const pays = [["01", 40000], ["08", 45050], ["15", 38025], ["22", 51200], ["28", 43310]], earned = pays.reduce((n, p) => n + p[1], 0);
   const addPay = async (cents, day, more = async () => {}) => {
     const before = await balance();
-    await press(me, "Add pay"); await sheet.getByLabel("What you received").fill(String(cents / 100)); await sheet.getByLabel("Day it arrived").fill(day); await more();
-    await sheet.getByRole("button", { name: "Add pay" }).click(); await sheet.waitFor({ state: "detached" });
+    await press(me, "Salary received"); await sheet.getByLabel("What you received").fill(String(cents / 100)); await sheet.getByLabel("Day it arrived").fill(day); await more();
+    await sheet.getByRole("button", { name: "Save it" }).click(); await sheet.waitFor({ state: "detached" });
     return before;
   };
   await go(me, `reports?month=${lastMonth}-01`);
@@ -49,19 +50,19 @@ await run(100, async (db) => {
   assert.equal(await earnedBox.getByRole("listitem").count(), 5, "each payment is listed");
   assert.equal(await one("select count(distinct payday_on)::int from transactions where kind = 'income'"), 5, "each one answers for its own payday");
   // Correct one of them, then move it to the 1st of this month.
-  await earnedBox.getByRole("button", { name: /^Edit Pay/ }).first().click();
+  await earnedBox.getByRole("button", { name: /^Edit Salary/ }).first().click();
   await sheet.getByLabel("What you received").fill("440"); await sheet.getByLabel("Day it arrived").fill(month); await press(me, "Save"); await sheet.waitFor({ state: "detached" });
   await earnedBox.getByRole("img", { name: euro(earned - 43310), exact: true }).waitFor();
   await go(me, "reports"); await earnedBox.getByRole("img", { name: "€440", exact: true }).waitFor();
   await shot(me, "report", { fullPage: true });
-  await earnedBox.getByRole("button", { name: /^Delete Pay/ }).click(); await see(me, "Nothing yet. Add your pay when it arrives.");
+  await earnedBox.getByRole("button", { name: /^Delete Salary/ }).click(); await see(me, "Nothing yet. Add your salary when it arrives.");
   step("five different weekly payments add up in their month, and pay on the 1st counts in the new one");
 
   // The savings table from the plan: four moves of €100, €380 back for rent, then rent.
   await go(me, "bills"); await press(me, "Add a savings account");
   await sheet.getByLabel("Name").fill("Backup account"); await sheet.getByLabel("In it now").fill("0"); await press(me, "Add account"); await sheet.waitFor({ state: "detached" });
   const start = await balance(), left = me.getByRole("region", { name: "In Backup account" });
-  const move = async (euros, back) => { if (back) await me.getByText("Back to the bank", { exact: true }).first().click(); await me.getByLabel("How much", { exact: true }).fill(String(euros)); await press(me, "Move it"); };
+  const move = async (euros, back) => { if (back) await me.getByLabel("From", { exact: true }).selectOption({ label: "Backup account" }); await me.getByLabel("How much", { exact: true }).fill(String(euros)); await press(me, "Move it"); };
   for (let i = 1; i <= 4; i++) { await move(100); await settles(balance, start - 10000 * i, "moved to savings"); await left.getByRole("img", { name: euro(10000 * i), exact: true }).waitFor(); }
   await me.getByRole("button", { name: "Add a bill" }).first().click(); await sheet.getByLabel("Name").fill("Rent"); await sheet.getByLabel("Amount").fill("380"); await sheet.getByLabel("Next due").fill(plusDays(2));
   await sheet.getByLabel("Where you keep money for it").selectOption({ label: "In Backup account" }); await press(me, "Add bill"); await sheet.waitFor({ state: "detached" });
@@ -72,14 +73,14 @@ await run(100, async (db) => {
   await me.getByRole("button", { name: "Mark Rent, €380, as paid" }).first().click(); await settles(balance, start - 40000, "rent paid");
   await shot(me, "savings", { fullPage: true });
   const spent = me.getByRole("region", { name: "Spent", exact: true });
-  await go(me, "reports"); await spent.getByRole("img", { name: "€380", exact: true }).waitFor(); await see(me, "You also moved €20 into savings"); await see(me, "Nothing yet. Add your pay when it arrives.");
+  await go(me, "reports"); await spent.getByRole("img", { name: "€380", exact: true }).waitFor(); await see(me, "You also moved €20 into savings"); await see(me, "Nothing yet. Add your salary when it arrives.");
   await go(me, "bills"); await press(me, "Undo paying Rent"); await settles(balance, start - 2000, "rent undone");
-  await press(me, "Undo moving €380 out of Backup account"); await settles(balance, start - 40000, "transfer undone"); await left.getByRole("img", { name: "€400", exact: true }).waitFor();
+  await press(me, "Undo €380, Backup account to Main account"); await settles(balance, start - 40000, "transfer undone"); await left.getByRole("img", { name: "€400", exact: true }).waitFor();
   step("savings: €400 in, €380 back for rent, €20 left, spent once, and every step undone");
 
   await press(me, "Add a savings account"); await sheet.getByLabel("Name").fill("Holiday pot"); await sheet.getByLabel("In it now").fill("50"); await press(me, "Add account"); await sheet.waitFor({ state: "detached" });
   await go(me, "reports");
-  const before = await addPay(45000, today, async () => { await sheet.getByLabel("Move some to savings").fill("100"); await sheet.getByLabel("Which account").selectOption({ label: "Holiday pot" }); });
+  const before = await addPay(45000, today, async () => { await sheet.getByLabel("Move some to savings").fill("100"); await sheet.getByLabel("Which savings account").selectOption({ label: "Holiday pot" }); });
   await settles(balance, before + 35000, "pay less the part saved");
   await go(me, "bills"); await me.getByRole("region", { name: "In Holiday pot" }).getByRole("img", { name: "€150", exact: true }).waitFor(); await left.getByRole("img", { name: "€400", exact: true }).waitFor();
   step("two savings accounts stay apart, and pay can go partly to one of them");
@@ -100,6 +101,8 @@ await run(100, async (db) => {
   // A real picture, made smaller on the device before it is sent.
   const picture = await me.screenshot();
   await main.getByLabel("Photo or PDF of the bill").setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: picture });
+  // The form waits for the smaller copy, so the test does too.
+  await me.waitForFunction(() => [...document.querySelectorAll('main input[type="file"]')].every((el) => el.checkValidity()));
   await press(me, "Add spending"); await settles(balance, bank - 12500, "the whole bill left the bank"); await see(me, "€50 spent this week.");
   await see(me, "€75 still owed, of €100"); await shot(me, "owed", { fullPage: true });
   const owed = () => one("select coalesce(sum(owed_cents), 0)::int from owed_to_me");
@@ -132,7 +135,7 @@ await run(100, async (db) => {
 
   // Another person: paid with no fixed payday, living alone, no savings.
   const ana = await signIn("ana@example.com");
-  await go(ana, "start"); await ana.getByLabel("In your bank right now").fill("300"); await ana.getByLabel("How often you’re paid").selectOption("irregular"); await ana.getByLabel("Cushion").fill("0"); await press(ana, "Start tracking"); await at(ana, "/");
+  await go(ana, "start"); await setUp(ana, { main: "300", pay: async () => { await ana.getByLabel("How often you’re paid").selectOption("irregular"); await ana.getByLabel("Cushion").fill("0"); } }); await press(ana, "Start tracking"); await at(ana, "/");
   for (const path of [receipt, receipt.replace(/.{4}$/, "0000"), "/receipts/not-an-id"]) assert.equal((await ana.request.get(site + path)).status(), 404, "someone else’s receipt");
   const stranger = await visitor(); await stranger.goto(site + receipt); assert.equal(new URL(stranger.url()).pathname, "/sign-in");
   step("receipts open only for their owner, and wrong or oversized files are refused");

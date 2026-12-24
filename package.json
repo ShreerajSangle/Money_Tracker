@@ -10,7 +10,7 @@
     "test": "vitest run",
     "typecheck": "next typegen && tsc --noEmit",
     "demo": "next build && node tests/e2e/demo.mjs",
-    "test:e2e": "next build && { node tests/e2e/login.mjs & login=$!; E2E_PORT=3179 node tests/e2e/months.mjs & months=$!; E2E_PORT=3178 node tests/e2e/money.mjs && wait $login && wait $months; }"
+    "test:e2e": "next build && { node tests/e2e/login.mjs & login=$!; E2E_PORT=3179 node tests/e2e/months.mjs & months=$!; E2E_PORT=3180 node tests/e2e/accounts.mjs & accounts=$!; E2E_PORT=3178 node tests/e2e/money.mjs && wait $login && wait $months && wait $accounts; }"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

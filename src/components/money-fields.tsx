@@ -1,10 +1,11 @@
 "use client";
 
 import { Check, Minus, Pencil, Plus, Trash2 } from "lucide-react";
-import { startTransition, useId, useOptimistic, useState, type ReactNode } from "react";
-import { addPay, addSpending, payBill, payDebt, removeItem, removeMovement, setAmount, setCategory } from "@/app/actions/money";
-import { euro } from "@/lib/money/format";
+import { startTransition, useEffect, useId, useOptimistic, useRef, useState, type ReactNode } from "react";
+import { addPay, addSpending, payBill, payDebt, removeItem, removeMovement, saveSavings, setAmount, setCategory, transfer } from "@/app/actions/money";
+import { amountText } from "@/lib/money/format";
 import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
+import { useMoney } from "./currency";
 import { ActionForm, Sheet } from "./action-form";
 import { Field } from "./forms";
 import { iconNames } from "./icon-names";
@@ -16,15 +17,21 @@ export type Choice = { id: string; name: string; icon: string; color: string };
 export type Account = { id: string; name: string };
 
 export function Amount(props: { label: string; name: string; hint?: string; defaultValue?: string; required?: boolean; placeholder?: string }) {
-  return <Field inputMode="decimal" autoComplete="off" maxLength={14} {...props} />;
+  return <Field inputMode="decimal" autoComplete="off" maxLength={18} {...props} />;
 }
 
 export function Select({ label, options, ...props }: { label: string; options: [string, string][] } & React.ComponentProps<"select">) {
-  const id = useId();
+  const id = useId(), box = useRef<HTMLSelectElement>(null), [, showAgain] = useState(0);
+  // Clearing a form puts the browser back on the first choice. Drawing again shows the one React holds.
+  useEffect(() => {
+    const form = box.current?.form, again = () => showAgain((n) => n + 1);
+    form?.addEventListener("reset", again);
+    return () => form?.removeEventListener("reset", again);
+  }, []);
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block font-medium">{label}</label>
-      <select id={id} className="field" {...props}>{options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select>
+      <select ref={box} id={id} className="field" {...props}>{options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select>
     </div>
   );
 }
@@ -52,45 +59,83 @@ export function SharedAmount({ defaultValue, now, lastPeople, kind }: { defaultV
   const [text, setText] = useState(defaultValue ?? "");
   return (
     <>
-      <Field label="Amount" name="amount" inputMode="decimal" autoComplete="off" maxLength={14} placeholder="40" defaultValue={defaultValue} onChange={(e) => setText(e.target.value)} hint={now ? "The full amount, before splitting." : undefined} required />
+      <Field label="Amount" name="amount" inputMode="decimal" autoComplete="off" maxLength={18} placeholder="40" defaultValue={defaultValue} onChange={(e) => setText(e.target.value)} hint={now ? "The full amount, before splitting." : undefined} required />
       <ShareFields cents={parseAmount(text)} now={now} lastPeople={lastPeople} kind={kind} />
     </>
   );
 }
 
-/** Offered beside pay, but only to people who keep a savings account here. */
-export function SavingsPart({ savings }: { savings: Account[] }) {
+/** Which account money went into, and any part of it to move on to savings. Asks nothing of someone with one account. */
+export function PaidInto({ savings }: { savings: Account[] }) {
+  const [into, setInto] = useState("");
   if (savings.length === 0) return null;
   return (
     <>
-      <Amount label={savings.length > 1 ? "Move some to savings" : `Move some to ${savings[0].name}`} name="save" placeholder="0" hint="Optional. It’s a transfer, so it never counts as spending." />
-      {savings.length > 1 ? <Select label="Which account" name="account" options={savings.map((s) => [s.id, s.name])} /> : <input type="hidden" name="account" value={savings[0].id} />}
+      <AccountSelect label="Which account did it go into?" name="into" savings={savings} value={into} onChange={(e) => setInto(e.target.value)} />
+      {!into && (
+        <>
+          <Amount label={savings.length > 1 ? "Move some to savings" : `Move some to ${savings[0].name}`} name="save" placeholder="0" hint="Optional. It’s saved as a transfer, not as spending." />
+          {savings.length > 1 ? <Select label="Which savings account" name="account" options={savings.map((s) => [s.id, s.name])} /> : <input type="hidden" name="account" value={savings[0].id} />}
+        </>
+      )}
     </>
   );
 }
 
-export function AddPay({ savings, today, since }: { savings: Account[]; today: string; since: string }) {
+export function AccountSelect({ savings, ...props }: { savings: Account[] } & Omit<React.ComponentProps<typeof Select>, "options">) {
+  return <Select {...props} options={[["", "Main account"], ...savings.map((s): [string, string] => [s.id, s.name])]} />;
+}
+
+export type AccountDetails = { savings: Account[]; today: string; since: string };
+
+export function AddPay({ savings, today, since }: AccountDetails) {
   return (
-    <ActionForm action={addPay} submit="Add pay">
+    <ActionForm action={addPay} submit="Save it">
       <Amount label="What you received" name="amount" placeholder="450" required />
-      <Field label="Day it arrived" name="day" type="date" defaultValue={today} min={since} max={today} hint="It counts in the month of this day." required />
-      <Select label="What is it?" name="what" options={[["pay", "Pay"], ["other", "Other money in"]]} />
-      <SavingsPart savings={savings} />
+      <Field label="Day it arrived" name="day" type="date" defaultValue={today} min={since} max={today} hint="It counts in the week and month of this day." required />
+      <Select label="What is it?" name="what" options={[["pay", "Salary"], ["other", "Other money in"]]} />
+      <PaidInto savings={savings} />
+    </ActionForm>
+  );
+}
+
+/** Moves money between any two accounts. */
+export function TransferForm({ savings, today, since, first, className, children }: AccountDetails & { first?: string; className?: string; children?: ReactNode }) {
+  const [from, setFrom] = useState(""), [to, setTo] = useState(first ?? savings[0]?.id ?? "");
+  // Choosing the same account twice swaps the two, which is what moving money back needs.
+  const pick = (side: "from" | "to", id: string) => { if (side === "from") { if (id === to) setTo(from); setFrom(id); } else { if (id === from) setFrom(to); setTo(id); } };
+  return (
+    <ActionForm action={transfer} submit="Move it" className={className}>
+      <Amount label="How much" name="amount" placeholder="100" required />
+      <AccountSelect label="From" name="from" savings={savings} value={from} onChange={(e) => pick("from", e.target.value)} />
+      <AccountSelect label="To" name="to" savings={savings} value={to} onChange={(e) => pick("to", e.target.value)} />
+      <Field label="Day you moved it" name="day" type="date" defaultValue={today} min={since} max={today} required />
+      {children}
+    </ActionForm>
+  );
+}
+
+export function SavingsForm({ account }: { account?: Account & { balanceCents: number } }) {
+  return (
+    <ActionForm action={saveSavings} hidden={{ id: account?.id ?? "" }} submit={account ? "Save" : "Add account"}>
+      <Field label="Name" name="name" defaultValue={account?.name} maxLength={60} placeholder="Backup account" autoComplete="off" required />
+      <Amount label="In it now" name="balance" defaultValue={account && amountText(account.balanceCents)} placeholder="0" required hint={account ? "Got interest, or doesn’t match your bank? Enter the real amount and we’ll record the difference as a correction." : "This is its opening balance. It isn’t counted as salary."} />
     </ActionForm>
   );
 }
 
 export type AddDetails = { choices: Choice[]; today: string; since: string; lastPeople: number | null };
 
-/** The phone's middle button: spending first, since it's needed most, or pay. */
-export function AddEither({ savings, ...add }: AddDetails & { savings: Account[] }) {
-  const [pay, setPay] = useState(false);
+/** The phone's middle button: spending first, since it's needed most, then salary, and transfers for people with two accounts. */
+export function AddAny({ savings, ...add }: AddDetails & { savings: Account[] }) {
+  const [what, setWhat] = useState("Spending");
+  const accounts = { savings, today: add.today, since: add.since };
   return (
     <>
-      <div className="mb-4 flex gap-1.5">
-        {[false, true].map((v) => <button key={String(v)} type="button" className="chip" aria-pressed={pay === v} onClick={() => setPay(v)}>{v ? "Pay" : "Spending"}</button>)}
+      <div className="mb-4 flex flex-wrap gap-1.5">
+        {["Spending", "Salary", ...(savings.length ? ["Transfer"] : [])].map((v) => <button key={v} type="button" className="chip" aria-pressed={what === v} onClick={() => setWhat(v)}>{v}</button>)}
       </div>
-      {pay ? <AddPay savings={savings} today={add.today} since={add.since} /> : <QuickAdd {...add} />}
+      {what === "Spending" ? <QuickAdd {...add} /> : what === "Salary" ? <AddPay {...accounts} /> : <TransferForm {...accounts} />}
     </>
   );
 }
@@ -140,6 +185,7 @@ export function CategorySelect({ payment, value, label, choices }: { payment: st
 
 /** Minus and plus on an amount per week, month or year. */
 export function Stepper({ table, id, name, cents, per, step = 500 }: { table: "categories" | "goals"; id: string; name: string; cents: number; per: "week" | "month" | "year"; step?: number }) {
+  const { money } = useMoney();
   const [shown, setShown] = useOptimistic(cents);
   const [failed, setFailed] = useState(false);
   const change = (by: number) => {
@@ -148,17 +194,18 @@ export function Stepper({ table, id, name, cents, per, step = 500 }: { table: "c
   };
   return (
     <div className="flex items-center">
-      <button type="button" className="icon-button" aria-label={`${name}: ${euro(step)} less a ${per}`} disabled={shown === 0} onClick={() => change(-step)}><Minus aria-hidden size={16} /></button>
-      <span className={`min-w-14 text-center font-semibold ${failed ? "text-alert" : ""}`} aria-live="polite">{failed ? "Not saved" : euro(shown)}</span>
-      <button type="button" className="icon-button" aria-label={`${name}: ${euro(step)} more a ${per}`} onClick={() => change(step)}><Plus aria-hidden size={16} /></button>
+      <button type="button" className="icon-button" aria-label={`${name}: ${money(step)} less a ${per}`} disabled={shown === 0} onClick={() => change(-step)}><Minus aria-hidden size={16} /></button>
+      <span className={`min-w-14 text-center font-semibold ${failed ? "text-alert" : ""}`} aria-live="polite">{failed ? "Not saved" : money(shown)}</span>
+      <button type="button" className="icon-button" aria-label={`${name}: ${money(step)} more a ${per}`} onClick={() => change(step)}><Plus aria-hidden size={16} /></button>
     </div>
   );
 }
 
 /** The round tick beside a bill or debt payment. */
 export function PayTick({ kind, id, due, name, cents }: { kind: "bill" | "debt"; id: string; due: string; name: string; cents: number }) {
+  const { money } = useMoney();
   return (
-    <ActionForm action={kind === "bill" ? payBill : payDebt} hidden={{ id, due }} className="contents" buttonClass="tick" buttonLabel={`Mark ${name}, ${euro(cents)}, as paid`}
+    <ActionForm action={kind === "bill" ? payBill : payDebt} hidden={{ id, due }} className="contents" buttonClass="tick" buttonLabel={`Mark ${name}, ${money(cents)}, as paid`}
       submit={<span><Check aria-hidden size={16} strokeWidth={3} /></span>} />
   );
 }
@@ -178,12 +225,13 @@ export function EditSheet({ title, name, children, remove }: { title: string; na
 
 /** Pick an amount by sliding. Works out what it would change before anything is saved. */
 export function Slide({ label, max, step = 500, start, children, text }: { label: string; max: number; step?: number; start?: number; text?: (cents: number) => string; children: (cents: number) => ReactNode }) {
+  const { money } = useMoney();
   const [cents, setCents] = useState(start ?? Math.min(max, 2000));
   const id = useId(), value = Math.min(cents, max);
   return (
     <>
       <label htmlFor={id} className="sr-only">{label}</label>
-      <input id={id} type="range" className="slider" min={step} max={Math.max(step, max)} step={step} value={value} aria-valuetext={(text ?? euro)(value)} onChange={(e) => setCents(Number(e.target.value))} />
+      <input id={id} type="range" className="slider" min={step} max={Math.max(step, max)} step={step} value={value} aria-valuetext={(text ?? money)(value)} onChange={(e) => setCents(Number(e.target.value))} />
       {children(value)}
     </>
   );

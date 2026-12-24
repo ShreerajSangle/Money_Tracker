@@ -2,16 +2,18 @@
 
 import { useState } from "react";
 import { moveBudget } from "@/app/actions/money";
-import { amountText, euro } from "@/lib/money/format";
+import { amountText } from "@/lib/money/format";
+import { useMoney } from "./currency";
 import { ActionForm } from "./action-form";
 import { DotNumber } from "./dot-number";
 import { Select, Slide } from "./money-fields";
 
 export function MoveMoney({ budgets, per }: { per: "month" | "year"; budgets: { id: string; name: string; freeCents: number }[] }) {
+  const { money } = useMoney();
   const [from, setFrom] = useState(() => budgets.reduce((a, b) => (b.freeCents > a.freeCents ? b : a)).id);
   const [to, setTo] = useState(() => budgets.reduce((a, b) => (b.freeCents < a.freeCents ? b : a)).id);
   const source = budgets.find((b) => b.id === from) ?? budgets[0];
-  // Whole euros on the slider, so it never offers more than there is.
+  // Whole units on the slider, so it never offers more than there is.
   const max = Math.floor(source.freeCents / 100) * 100;
   const options = budgets.map((b): [string, string] => [b.id, b.name]);
   return (
@@ -24,10 +26,10 @@ export function MoveMoney({ budgets, per }: { per: "month" | "year"; budgets: { 
         <Slide label="How much to move" max={max} step={100} start={Math.min(max, 1000)}>
           {(cents) => (
             <>
-              <DotNumber value={euro(cents)} className="order-first h-11 self-start" />
+              <DotNumber value={money(cents)} className="order-first h-11 self-start" />
               <input type="hidden" name="amount" value={amountText(cents)} />
-              <p className="small text-soft">{source.name} keeps {euro(source.freeCents - cents)}. This changes this {per} only.</p>
-              <button className="button mt-auto">Move {euro(cents)}</button>
+              <p className="small text-soft">{source.name} keeps {money(source.freeCents - cents)}. This changes this {per} only.</p>
+              <button className="button mt-auto">Move {money(cents)}</button>
             </>
           )}
         </Slide>

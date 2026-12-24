@@ -18,7 +18,7 @@ export function Coin({ size = 30, className = "" }: { size?: number; className?:
       <circle cx="16" cy="16" r="15" fill="var(--coin-edge)" />
       <circle cx="16" cy="15" r="14" fill="var(--coin)" />
       <circle cx="16" cy="15" r="10.5" fill="none" stroke="var(--coin-shine)" strokeWidth="1.5" />
-      <path d="M20.5 10.6a5.6 5.6 0 1 0 0 8.8M10 13.6h7M10 16.4h7" fill="none" stroke="var(--coin-edge)" strokeWidth="2" strokeLinecap="round" />
+      <path d="M12.5 11.5v7M16 10v10M19.5 11.5v7" fill="none" stroke="var(--coin-edge)" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }

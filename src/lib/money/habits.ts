@@ -1,5 +1,5 @@
 import { addDays, daysBetween, weekStart, weekday, type Day } from "./dates";
-import { euro, weekdayName } from "./format";
+import { weekdayName, type MoneyText } from "./format";
 
 export type Spend = { day: Day; cents: number; label: string; categoryId: string | null };
 
@@ -46,11 +46,11 @@ export function nextToUsual(spends: Spend[], weeks: Day[], today: Day, payday: n
 }
 
 /** One plain sentence about this week. Null while still learning. */
-export function weekSentence(usual: ReturnType<typeof nextToUsual>, nameOf: (id: string | null) => string) {
+export function weekSentence(usual: ReturnType<typeof nextToUsual>, nameOf: (id: string | null) => string, money: MoneyText) {
   if (!usual) return null;
   const top = usual.categories[0];
   if (!top || Math.abs(top.gapCents) < 500) return "This week looks like a usual one so far.";
-  const amount = euro(Math.round(Math.abs(top.gapCents) / 100) * 100), name = nameOf(top.id);
+  const amount = money(Math.round(Math.abs(top.gapCents) / 100) * 100), name = nameOf(top.id);
   return top.gapCents > 0
     ? `You spent ${amount} more than usual on ${name}, mostly on ${weekdayName(top.topDay!)}.`
     : `You spent ${amount} less than usual on ${name} so far this week.`;
@@ -74,7 +74,7 @@ export function places(spends: Spend[]) {
   return [...groups.values()].filter((g) => g.count > 1).sort((a, b) => b.cents - a.cents);
 }
 
-/** Purchases of €10 or less, and what they come to. */
+/** Purchases of 10 or less, in any currency, and what they come to. */
 export function smallOnes(spends: Spend[]) {
   const small = spends.filter((s) => s.cents <= SMALL_CENTS);
   return { count: small.length, cents: total(small), top: places(small)[0] ?? null };

@@ -19,7 +19,7 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
    node --env-file=.env.local scripts/owner-link.mjs you@example.com "Your name"
    ```
 
-   Open the link it prints, choose a password, connect your authenticator, then fill in your balance, pay schedule and budgets. If you ever lose every device, run it with `--recover` instead.
+   Open the link it prints, choose a password, connect your authenticator, then enter what you already have, your budgets and your pay schedule. If you ever lose every device, run it with `--recover` instead.
 
 ## Run
 
@@ -35,9 +35,12 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 
 - The balance is never stored. It is the sum of `transactions`, so undo always works.
 - Safe to spend = balance, less bills set aside, goals still to fund this week, debt payments set aside, and the cushion. The sums are in `src/lib/money/plan.ts`.
-- Pay counts only once it is confirmed or added, in the month of the day it arrived. Paid weekly doesn't mean paid four times a month, so no month is ever estimated.
-- Moving money to savings, paying for others and being paid back change the balance, but are never income or spending.
+- Money someone already had is saved as an opening balance, never as income.
+- Salary counts only once it is logged, in the week and month of the day it arrived, whichever account it went into. Paid weekly doesn't mean paid four times a month, so no month is ever estimated.
+- A transfer is one record naming both accounts, so undo can't leave half of it. `transactions.bank_cents` is what a record did to the main account.
+- Moving money between accounts, paying for others and being paid back change the balance, but are never income or spending.
 - A shared cost records only your share as spending. If you paid for everyone, the rest is `lent` until it is `repaid`.
+- Each person picks a currency. It changes the sign, never the numbers. Add more in `src/lib/money/format.ts`.
 - Budgets run by the calendar month or year, whichever each one is set to.
 - Receipts are private files in Supabase Storage, in a folder only their owner can open. The second migration creates it.
 - Habits compare with your own usual week, and stay quiet until there are four full weeks. See `src/lib/money/habits.ts`.

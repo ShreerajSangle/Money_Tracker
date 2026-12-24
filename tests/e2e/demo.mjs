@@ -17,7 +17,7 @@ await add(`insert into categories (user_id, name, icon, color, limit_cents, posi
   ('Food', 'utensils', 'burgundy', 18000, 1, 'monthly'), ('Groceries', 'basket', 'clay', 24000, 2, 'monthly'), ('Fun', 'clapperboard', 'champagne', 10000, 3, 'monthly'), ('Transport', 'train', 'midnight', 10000, 4, 'monthly'),
   ('Home', 'house', 'moss', 12000, 5, 'monthly'), ('Travel', 'plane', 'sage', 120000, 6, 'yearly'), ('Gifts', 'gift', 'slate', 30000, 7, 'yearly')) v where :today is not null`);
 await add("insert into transactions (user_id, kind, delta_cents, label, occurred_on) values (:me, 'opening', 64000, 'Opening balance', :today - 77)");
-await add("insert into transactions (user_id, kind, delta_cents, label, payday_on, occurred_on) select :me, 'income', 45000 + ((n * 37) % 11 - 5) * 900, 'Pay', :today + 3 - 7 * n, :today + 3 - 7 * n from generate_series(1, 11) n");
+await add("insert into transactions (user_id, kind, delta_cents, label, payday_on, occurred_on) select :me, 'income', 45000 + ((n * 37) % 11 - 5) * 900, 'Salary', :today + 3 - 7 * n, :today + 3 - 7 * n from generate_series(1, 11) n");
 // Counted back from today, so this week always has something in it.
 await add(`insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on)
   select :me, 'spending', -(v.cents + ((:today - d::date) * 53) % (v.cents / 5)), v.label, c.id, d::date
@@ -32,8 +32,8 @@ await add("insert into transactions (user_id, kind, delta_cents, label, bill_id,
 // Rent is moved to savings week by week, then paid from there.
 await add("insert into savings (user_id, name, start_cents) select :me, 'Backup account', 6000 where :today is not null");
 await add("update bills set savings_id = (select id from savings) where name = 'Rent share' and user_id = :me and :today is not null");
-await add("insert into transactions (user_id, kind, delta_cents, label, savings_id, occurred_on) select :me, 'savings', -9500, name, id, :today + 3 - 7 * n from savings, generate_series(1, 6) n");
-await add("insert into transactions (user_id, kind, delta_cents, label, savings_id, occurred_on) select :me, 'savings', 38000, s.name, s.id, t.occurred_on from savings s, transactions t where t.label = 'Rent share' and :today is not null order by t.occurred_on desc limit 1");
+await add("insert into transactions (user_id, kind, delta_cents, label, savings_id, occurred_on) select :me, 'savings', -9500, 'Main account to Backup account', id, :today + 3 - 7 * n from savings, generate_series(1, 6) n");
+await add("insert into transactions (user_id, kind, delta_cents, label, savings_id, occurred_on) select :me, 'savings', 38000, 'Backup account to Main account', s.id, t.occurred_on from savings s, transactions t where t.label = 'Rent share' and :today is not null order by t.occurred_on desc limit 1");
 // Electricity for a household of four, paid in full and partly paid back.
 await add("insert into transactions (user_id, kind, delta_cents, label, category_id, total_cents, people, occurred_on) select :me, 'spending', -2500, 'Electricity', id, 10000, 4, :today - 2 from categories where name = 'Home'");
 await add("insert into transactions (user_id, kind, delta_cents, label, shared_id, occurred_on) select :me, v.kind, v.cents, 'Electricity', id, :today - v.ago from transactions, (values ('lent', -7500, 2), ('repaid', 2500, 1)) v (kind, cents, ago) where label = 'Electricity'");

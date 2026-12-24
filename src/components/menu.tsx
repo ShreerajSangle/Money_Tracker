@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { toggleTheme } from "@/app/actions/theme";
 import { Sheet } from "./action-form";
-import { AddEither, type Account, type AddDetails } from "./money-fields";
+import { AddAny, type Account, type AddDetails } from "./money-fields";
 import { places } from "./places";
 import { Coin } from "./water";
 
@@ -53,8 +53,8 @@ export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add:
         {places.slice(0, 2).map((p) => <li key={p.href} className="relative"><Place {...p} here={path === p.href} /></li>)}
         <li className="grid place-items-center">
           {add ? (
-            <Sheet title="Add" label="Add spending or pay" className="grid size-14 cursor-pointer place-items-center rounded-full bg-solid text-on-solid active:scale-95" trigger={<Plus aria-hidden size={26} />}>
-              <AddEither {...add} />
+            <Sheet title="Add" label="Add spending, salary or a transfer" className="grid size-14 cursor-pointer place-items-center rounded-full bg-solid text-on-solid active:scale-95" trigger={<Plus aria-hidden size={26} />}>
+              <AddAny {...add} />
             </Sheet>
           ) : <Link href="/start" aria-label="Set up" className="grid size-14 place-items-center rounded-full bg-solid text-on-solid"><Plus aria-hidden size={26} /></Link>}
         </li>

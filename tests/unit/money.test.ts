@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { addDays, addMonths, daysBetween, MONDAY, paydayAfter, paydaysBetween, paydaysIn, todayIn, weekday, weekStart, type PaySchedule } from "@/lib/money/dates";
+import { DotNumber } from "@/components/dot-number";
 import { toCsv } from "@/lib/money/csv";
-import { euro, euroRound } from "@/lib/money/format";
-import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
-import { afterSavings, duesBefore, forecast, goalStillToFund, heldFor, history, nextDue, pace, payOff, paydaysToGoal, safeToSpend, shareOf, type Repeating } from "@/lib/money/plan";
+import { currencyCodes, moneyIn } from "@/lib/money/format";
+import { parseAmount, parseBalance, parseQuickAdd } from "@/lib/money/parse";
+import { afterSavings, duesBefore, forecast, goalStillToFund, heldFor, history, nextDue, pace, payOff, paydaysToGoal, safeToSpend, shareOf, transferOf, type Repeating } from "@/lib/money/plan";
 
 const FRI: PaySchedule = { cadence: "weekly", anchor: "2026-01-09" };
 const bill = (over: Partial<Repeating> = {}): Repeating => ({ id: "b", name: "Internet", cents: 4000, cadence: "monthly", firstDue: "2026-12-28", lastDue: null, ...over });
@@ -191,7 +192,7 @@ describe("looking ahead", () => {
 
 describe("typing", () => {
   it("reads amounts", () => {
-    const cases: [string, number | null][] = [["4.50", 450], ["4,5", 450], ["€1,200", 120000], ["1.200,50", 120050], ["1,200.50", 120050], ["12", 1200], ["", null], ["-4", null], ["1.2.3", null], ["abc", null], ["99999999", null]];
+    const cases: [string, number | null][] = [["4.50", 450], ["4,5", 450], ["€1,200", 120000], ["1.200,50", 120050], ["1,200.50", 120050], ["12", 1200], ["", null], ["-4", null], ["1.2.3", null], ["abc", null], ["999999999", null], ["2,34,56,789.50", 2345678950], ["1,20,000", 12000000], ["1,20", 120], ["1,2,3", null]];
     for (const [text, cents] of cases) expect(parseAmount(text), text).toBe(cents);
   });
   it("splits a name from an amount", () => {
@@ -203,11 +204,32 @@ describe("typing", () => {
     expect(parseQuickAdd("Café Nero 3.80€")).toEqual({ label: "Café Nero", cents: 380 });
     for (const bad of ["coffee", "4.50", "", "coffee 0"]) expect(parseQuickAdd(bad), bad).toBeNull();
   });
+  it("reads every currency sign, and a balance below zero", () => {
+    expect(parseQuickAdd("coffee £4.50")).toEqual({ label: "Coffee", cents: 450 });
+    expect(parseQuickAdd("$12 cinema row 5")).toEqual({ label: "Cinema row 5", cents: 1200 });
+    expect(parseQuickAdd("chai ₹1,20,000")).toEqual({ label: "Chai", cents: 12000000 });
+    expect(["-20", "−£20.50", "£-20", "£1,000", "0", "lots", "--5"].map(parseBalance)).toEqual([-2000, -2050, -2000, 100000, 0, null, null]);
+  });
+  it("writes each person’s currency, without one affecting another", () => {
+    const pounds = moneyIn("GBP"), rupees = moneyIn("INR");
+    expect([pounds.money(450), rupees.money(12345600), pounds.moneyRound(-150), moneyIn("USD").money(100000)]).toEqual(["£4.50", "₹1,23,456", "−£2", "$1,000"]);
+    for (const code of currencyCodes) for (const c of moneyIn(code).money(-123456789)) expect(() => DotNumber({ value: c }), c).not.toThrow();
+  });
+  it("names both ends of a transfer", () => {
+    expect(transferOf({ delta_cents: -300, savings_id: "a", to_savings_id: null })).toEqual({ from: null, to: "a" });
+    expect(transferOf({ delta_cents: 300, savings_id: "a", to_savings_id: null })).toEqual({ from: "a", to: null });
+    expect(transferOf({ delta_cents: 300, savings_id: "a", to_savings_id: "b" })).toEqual({ from: "a", to: "b" });
+  });
   it("writes euros", () => {
+    const { money: euro, moneyRound: euroRound } = moneyIn("EUR");
     expect([euro(4500), euro(450), euro(-124150), euroRound(58950), euroRound(-150)]).toEqual(["€45", "€4.50", "−€1,241.50", "€589", "−€2"]);
   });
   it("writes a spreadsheet file that can’t run formulas", () => {
-    const row = { id: "1", kind: "spending" as const, delta_cents: -450, label: '=HYPERLINK("x")', category_id: "f", occurred_on: "2026-12-24", bill_id: null, goal_id: null, debt_id: null, due_on: null, payday_on: null, savings_id: null, shared_id: null, total_cents: 1800, people: 4, receipt_path: null };
-    expect(toCsv([row], () => "Food").split("\r\n")[1]).toBe(`2026-12-24,"'=HYPERLINK(""x"")",spending,"Food",-4.50,18.00,4`);
+    const row = { id: "1", kind: "spending" as const, delta_cents: -450, label: '=HYPERLINK("x")', category_id: "f", occurred_on: "2026-12-24", bill_id: null, goal_id: null, debt_id: null, due_on: null, payday_on: null, savings_id: null, to_savings_id: null, bank_cents: -450, shared_id: null, total_cents: 1800, people: 4, receipt_path: null };
+    const account = (id: string | null) => id ?? "Main account";
+    const [head, first, second] = toCsv([row, { ...row, kind: "savings", label: "x", category_id: null, delta_cents: 30000, savings_id: "Backup", to_savings_id: "Trips", bank_cents: 0, total_cents: null, people: null }], () => "Food", account, "GBP").split("\r\n");
+    expect(head).toContain("Amount in GBP,From account,To account");
+    expect(first).toContain(`"'=HYPERLINK(""x"")",spending,"Food",-4.50,"Main account",,18.00,4`);
+    expect(second).toContain(`300.00,"Backup","Trips"`);
   });
 });

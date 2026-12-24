@@ -1,17 +1,18 @@
-import { Banknote, KeyRound, Landmark, LogOut, SunMoon } from "lucide-react";
+import { Banknote, Coins, KeyRound, Landmark, LogOut, SunMoon } from "lucide-react";
 import Link from "next/link";
-import { correctBalance, saveSettings } from "@/app/actions/money";
+import { correctBalance, saveCurrency, saveSettings } from "@/app/actions/money";
 import { signOut, signOutEverywhere } from "@/app/actions/session";
 import { toggleTheme } from "@/app/actions/theme";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card } from "@/components/card";
+import { CurrencySelect } from "@/components/currency-select";
 import { AuthenticatorForm } from "@/components/forms";
 import { Amount } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
 import { PaySettings } from "@/components/pay-settings";
 import { requireMember } from "@/lib/access";
 import { paydayAfter, todayIn } from "@/lib/money/dates";
-import { amountText, euro } from "@/lib/money/format";
+import { amountText, currencies, moneyIn, type Currency } from "@/lib/money/format";
 
 export const metadata = { title: "Account" };
 
@@ -19,7 +20,7 @@ export default async function Page() {
   const { db, member } = await requireMember("/account");
   const [{ data }, settings, balance] = await Promise.all([
     db.auth.mfa.listFactors(),
-    db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, time_zone, typical_pay_cents, cushion_cents").maybeSingle(),
+    db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, time_zone, currency, typical_pay_cents, cushion_cents").maybeSingle(),
     db.from("bank_balance").select("balance_cents").maybeSingle(),
   ]);
   if (settings.error || balance.error) throw new Error("Could not load your settings");
@@ -42,8 +43,14 @@ export default async function Page() {
                 <PaySettings cadence={pay.pay_cadence} payday={pay.payday_weekday} next={paydayAfter(todayIn(pay.time_zone), { cadence: pay.pay_cadence, anchor: pay.pay_anchor })} typical={amountText(pay.typical_pay_cents)} cushion={amountText(pay.cushion_cents)} />
               </ActionForm>
             </Card>
+            <Card title="Currency" icon={Coins}>
+              <p className="mb-4 text-soft">Amounts show in {currencies[pay.currency as Currency].sign}, for you only.</p>
+              <ActionForm action={saveCurrency} key={pay.currency} submit="Change currency" buttonClass="button button-quiet" ask="Change the sign beside every amount? The numbers stay the same, nothing is converted.">
+                <CurrencySelect value={pay.currency} hint="Changes the sign, not the numbers: 500 stays 500. You can switch back any time." />
+              </ActionForm>
+            </Card>
             <Card title="Match your bank" icon={Landmark}>
-              <p className="mb-4 text-soft">We make it {euro(Number(balance.data?.balance_cents ?? 0))}. If your bank says something else, enter that and we’ll record the difference.</p>
+              <p className="mb-4 text-soft">Your main account holds {moneyIn(pay.currency).money(Number(balance.data?.balance_cents ?? 0))} here. If your bank says something else, enter that and we’ll record the difference.</p>
               <ActionForm action={correctBalance} submit="Correct the balance" buttonClass="button button-quiet"><Amount label="Balance at the bank" name="balance" placeholder="620.50" required /></ActionForm>
             </Card>
           </>
