@@ -1,0 +1,24 @@
+import type { Metadata, Viewport } from "next";
+import { Instrument_Serif, Schibsted_Grotesk } from "next/font/google";
+import { cookies } from "next/headers";
+import "./globals.css";
+
+const grotesk = Schibsted_Grotesk({ subsets: ["latin"], variable: "--font-grotesk" });
+const remark = Instrument_Serif({ subsets: ["latin"], weight: "400", style: "italic", variable: "--font-remark" });
+
+export const metadata: Metadata = {
+  title: { default: "Money tracker", template: "%s · Money tracker" },
+  description: "Where your money goes.",
+  robots: { index: false, follow: false },
+};
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // Reading a cookie also keeps every page rendered per request, which the script policy needs.
+  const theme = (await cookies()).get("theme")?.value === "dark" ? "dark" : "light";
+  return (
+    <html lang="en-IE" data-theme={theme} className={`${grotesk.variable} ${remark.variable} antialiased`}>
+      <body className="font-sans">{children}</body>
+    </html>
+  );
+}

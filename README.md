@@ -1,0 +1,45 @@
+# Money tracker
+
+A private, invite-only place to see where your money goes.
+
+## Connect Supabase
+
+Do this once for a **test** project, then again for the **live** one. Use an EU region.
+
+1. **SQL Editor:** run each file in `supabase/migrations/`, in order.
+2. **Authentication settings:**
+   - Turn **off** "Allow new users to sign up". Invites still work.
+   - Turn **on** authenticator app (TOTP) MFA, for both enrolment and verification.
+   - Set the minimum password length to 14.
+   - Set the email link expiry to 86400 seconds (24 hours) or less. This also limits invite links.
+3. **API keys:** copy `.env.example` to `.env.local` and fill it in. The secret key bypasses every privacy rule, so it belongs only there and in Vercel.
+4. **Create yourself:**
+
+   ```bash
+   node --env-file=.env.local scripts/owner-link.mjs you@example.com "Your name"
+   ```
+
+   Open the link it prints, choose a password, connect your authenticator, then fill in your balance, payday and budgets. If you ever lose every device, run it with `--recover` instead.
+
+## Run
+
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Runs the app at http://localhost:3000 |
+| `pnpm test` | Money, session and database privacy tests |
+| `pnpm test:e2e` | Builds the app and walks through login and every money screen in Chrome, against a stand-in for Supabase. Add `SHOTS=<folder>` to save pictures |
+| `pnpm typecheck` / `pnpm lint` | Code checks |
+
+## How the money works
+
+- The balance is never stored. It is the sum of `transactions`, so undo always works.
+- Safe to spend = balance, less bills set aside, goals still to fund this week, debt payments set aside, and the cushion. The sums are in `src/lib/money/plan.ts`.
+- Pay counts only once it is confirmed on the Overview.
+- Habits compare with your own usual week, and stay quiet until there are four full weeks. See `src/lib/money/habits.ts`.
+- Colours are named after the palette and set once, at the top of `src/app/globals.css`.
+
+## Rules to keep
+
+- Every money table needs the "own rows" and "cleared only" policies. Copy them from the first migration.
+- `src/lib/supabase/admin.ts` must never read a money table.
+- Every page and action starts with `requireMember()` or `requireOwner()`.

@@ -1,0 +1,188 @@
+@import "tailwindcss";
+@source not inline("transition");
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  color-scheme: light;
+  /* The owner's palette: Midnight Blue #252c36, Champagne #b39f84, Moss Green #2c3a2d, Onyx #0c0c00, Umber #30261d, Burgundy #672322, lettering #d6cca8. */
+  --ink: #0c0c00;
+  --ink-soft: #3d3427;
+  --remark: #672322;
+  --page: #d9cdb9;
+  --glow: #b39f84;
+  --glow-far: #c4b296;
+  --card: rgb(246 240 228 / 0.72);
+  --glass: rgb(246 240 228 / 0.9);
+  --glass-edge: rgb(250 246 237 / 0.7);
+  --raised: #faf5ea;
+  --well: rgb(48 38 29 / 0.1);
+  --line: rgb(48 38 29 / 0.18);
+  --field-edge: #7d6f5a;
+  --solid: #0c0c00;
+  --on-solid: #f1ead6;
+  --alert: #9a1b17;
+  --good: #d6cca8;
+  --on-good: #0c0c00;
+  --veil: rgb(12 12 0 / 0.5);
+  --lift: 0 14px 34px rgb(48 38 29 / 0.2);
+
+  /* On the deep cards, in both modes. */
+  --deep-ink: #f1ead6;
+  --deep-soft: #d6cca8;
+  --deep-well: rgb(241 234 214 / 0.13);
+  --deep-line: rgb(214 204 168 / 0.24);
+  --deep-alert: #ffc2b0;
+  --deep-dark: #0c0c00;
+  --burgundy-base: #672322; --burgundy-high: #7c302d;
+  --midnight-base: #252c36; --midnight-high: #333d4b;
+  --umber-base: #30261d; --umber-high: #45372a;
+  --moss-base: #2c3a2d; --moss-high: #3a4c3b;
+  --water: #47586e; --water-deep: #36445a;
+  --qr: #fbfaf5;
+  --coin: #c9ae7f; --coin-edge: #7d6238; --coin-shine: #f1e2bf;
+  --done: #3f5a41;
+
+  /* Budgets, bills, goals and debts. Always beside a name, never the only signal. */
+  --burgundy: #7d2b2a; --champagne: #8f754f; --midnight: #35455e; --moss: #3f5a41;
+  --clay: #ad5a40; --umber: #54402f; --sage: #6a7c50; --slate: #5c7285;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #f1ead6;
+  --ink-soft: #bdb295;
+  --remark: #d6cca8;
+  --page: #0c0c00;
+  --glow: #30261d;
+  --glow-far: #1c1f20;
+  --card: rgb(36 31 23 / 0.8);
+  --glass: rgb(36 31 23 / 0.92);
+  --glass-edge: rgb(214 204 168 / 0.12);
+  --raised: #3b3226;
+  --well: rgb(214 204 168 / 0.12);
+  --line: rgb(214 204 168 / 0.18);
+  --field-edge: #8d8166;
+  --solid: #d6cca8;
+  --on-solid: #0c0c00;
+  --alert: #f29c86;
+  --lift: none;
+  --burgundy: #cc6a63; --champagne: #cdb78f; --midnight: #8aa0c4; --moss: #84aa87;
+  --clay: #e0926f; --umber: #ac9078; --sage: #b2c18c; --slate: #a3b8ca;
+}
+
+@theme inline {
+  --color-ink: var(--ink);
+  --color-soft: var(--ink-soft);
+  --color-remark: var(--remark);
+  --color-raised: var(--raised);
+  --color-well: var(--well);
+  --color-line: var(--line);
+  --color-solid: var(--solid);
+  --color-on-solid: var(--on-solid);
+  --color-alert: var(--alert);
+  --color-good: var(--good);
+  --color-on-good: var(--on-good);
+  --color-water: var(--water);
+  --color-water-deep: var(--water-deep);
+  --font-sans: var(--font-grotesk), system-ui, sans-serif;
+  --font-serif: var(--font-remark), Georgia, serif;
+}
+
+html, body { overflow-x: clip; }
+body {
+  min-height: 100dvh;
+  color: var(--ink);
+  background-color: var(--page);
+}
+/* A still backdrop. Large moving backgrounds are uncomfortable and slow on phones. */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: radial-gradient(70% 80% at 0% 0%, var(--glow), transparent 72%), radial-gradient(60% 65% at 100% 100%, var(--glow-far), transparent 70%); }
+
+/* In a layer, so one-off utility classes can still override these. */
+@layer components {
+/* Large text tightens, small text opens up slightly. */
+h1, h2, h3 { text-wrap: balance; }
+.display { font-size: 2rem; line-height: 1.08; letter-spacing: -0.03em; font-weight: 650; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
+.remark { font-family: var(--font-serif); font-style: italic; font-weight: 400; font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.02em; color: var(--remark); }
+@media (min-width: 60rem) { .display { font-size: 2.6rem; } .remark { font-size: 2.3rem; } }
+.small { font-size: 0.8125rem; line-height: 1.45; letter-spacing: 0.005em; }
+
+:focus-visible { outline: 3px solid var(--remark); outline-offset: 2px; }
+
+/* Glass is only for chrome that floats above content. */
+.glass { background: var(--glass); backdrop-filter: blur(24px) saturate(170%); box-shadow: inset 0 0 0 1px var(--glass-edge), var(--lift); }
+
+.card { position: relative; isolation: isolate; overflow: hidden; border-radius: 1.75rem; padding: 1.5rem; min-width: 0; }
+.card-plain { background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--glass-edge); }
+.card-burgundy, .card-midnight, .card-umber, .card-moss {
+  color: var(--deep-ink); box-shadow: var(--lift);
+  --ink: var(--deep-ink); --ink-soft: var(--deep-soft); --well: var(--deep-well); --line: var(--deep-line);
+  --remark: var(--deep-ink); --alert: var(--deep-alert); --solid: var(--deep-ink); --on-solid: var(--deep-dark);
+}
+.card-burgundy { background: radial-gradient(75% 85% at 100% 0%, var(--burgundy-high), transparent 74%), var(--burgundy-base); }
+.card-midnight { background: radial-gradient(75% 85% at 100% 0%, var(--midnight-high), transparent 74%), var(--midnight-base); }
+.card-umber { background: radial-gradient(75% 85% at 100% 0%, var(--umber-high), transparent 74%), var(--umber-base); }
+.card-moss { background: radial-gradient(75% 85% at 100% 0%, var(--moss-high), transparent 74%), var(--moss-base); }
+
+/* Feedback lands on press, not on release. */
+.button { display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; gap: 0.5rem; border-radius: 999px; padding: 0.625rem 1.25rem; font-weight: 600; white-space: nowrap; background: var(--solid); color: var(--on-solid); touch-action: manipulation; cursor: pointer; transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 150ms; }
+.button:active { transform: scale(0.97); transition-duration: 60ms; }
+.button-quiet { background: var(--well); color: var(--ink); }
+.button:disabled { background: var(--well); color: var(--ink-soft); cursor: not-allowed; }
+.icon-button { display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; flex-shrink: 0; border-radius: 999px; color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.icon-button:active { background: var(--well); }
+.icon-button:disabled { color: var(--ink-soft); background: var(--well); cursor: not-allowed; }
+@media (hover: hover) { .icon-button:hover:not(:disabled) { background: var(--well); } .button:hover { opacity: 0.88; } }
+
+.field { width: 100%; min-height: 2.75rem; border-radius: 0.875rem; border: 1px solid var(--field-edge); background-color: var(--raised); color: var(--ink); padding: 0.5rem 0.875rem; font-size: 1rem; }
+.field[aria-invalid="true"] { border-color: var(--alert); }
+.field::placeholder { color: color-mix(in oklab, var(--ink-soft) 80%, transparent); opacity: 1; }
+.field:focus-visible { outline-offset: -2px; }
+.field:disabled { background-color: var(--well); color: var(--ink-soft); cursor: not-allowed; }
+select.field { appearance: none; padding-right: 2.25rem; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%); background-size: 0.35rem 0.35rem; background-position: right 1.2rem center, right 0.85rem center; background-repeat: no-repeat; }
+:is(.card-burgundy, .card-midnight, .card-umber, .card-moss) .field { color-scheme: dark; background-color: transparent; border-color: var(--deep-soft); }
+.slider { width: 100%; height: 2.75rem; accent-color: var(--solid); cursor: pointer; }
+
+/* A round tick, 28px to look at and 44px to press. */
+.tick { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; flex-shrink: 0; cursor: pointer; border-radius: 999px; }
+.tick > span { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 999px; border: 2px solid var(--field-edge); color: transparent; }
+.tick:active > span, .tick:disabled > span { background: var(--done); border-color: var(--done); color: var(--deep-ink); }
+.tick:disabled { cursor: progress; }
+@media (hover: hover) { .tick:hover > span { border-color: var(--ink); color: var(--ink); } .tick:active:hover > span { color: var(--deep-ink); } }
+
+.chip { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.4rem; border-radius: 999px; padding: 0 0.875rem; background: var(--well); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.chip:has(:checked), .chip[aria-current="true"] { background: var(--solid); color: var(--on-solid); }
+.chip:has(:focus-visible) { outline: 3px solid var(--remark); outline-offset: 2px; }
+.chip:has(:disabled) { color: var(--ink-soft); cursor: not-allowed; }
+
+.sheet { position: fixed; inset: 0; margin: auto; width: min(30rem, calc(100% - 2rem)); max-height: min(85dvh, 44rem); overflow-y: auto; overscroll-behavior: contain; border-radius: 1.75rem; padding: 1.5rem; background: var(--page); color: var(--ink); box-shadow: var(--lift); }
+.sheet::backdrop { background: var(--veil); }
+@media (max-width: 47.99rem) { .sheet { margin: auto auto 0; width: 100%; max-width: 100%; border-end-start-radius: 0; border-end-end-radius: 0; padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)); } }
+
+.skeleton { border-radius: 1.75rem; background: var(--well); }
+.dotted { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-dasharray: 0.1 7; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.solid-line { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+}
+
+/* The water sways, then settles within five seconds, so nothing moves without end. */
+@media (prefers-reduced-motion: no-preference) {
+  .water-wave { animation: drift 2.4s ease-in-out 2 alternate; }
+  .coin { animation: bob 1.6s ease-in-out 3; }
+  .sheet[open] { animation: arrive 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+}
+@keyframes drift { from { transform: translateX(0); } to { transform: translateX(-28%); } }
+@keyframes bob { 50% { transform: translateY(-5px) rotate(8deg); } }
+@keyframes arrive { from { opacity: 0; transform: translateY(16px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .button { transition: opacity 150ms; }
+  .button:active { transform: none; opacity: 0.75; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: #f6f0e4; --card: #f6f0e4; }
+  [data-theme="dark"] { --glass: #241f17; --card: #241f17; }
+  .glass { backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  :root { --glass: #faf5ea; --card: #faf5ea; --ink-soft: #30261d; --line: #0c0c00; --glass-edge: #0c0c00; }
+  [data-theme="dark"] { --glass: #0c0c00; --card: #0c0c00; --ink-soft: #f1ead6; --line: #f1ead6; --glass-edge: #f1ead6; }
+}
