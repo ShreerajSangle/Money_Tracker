@@ -63,7 +63,7 @@ export function byWeekday(spends: Spend[], weeks: Day[]) {
   return [1, 2, 3, 4, 5, 6, 7].map((d) => ({ weekday: d, cents: Math.round(total(inWeeks.filter((s) => weekday(s.day) === d)) / weeks.length) }));
 }
 
-/** Same name, whatever the capitals. Biggest total first. */
+/** Same name, whatever the capitals. Biggest total first. Give this whole payments, not the pieces of split ones. */
 export function places(spends: Spend[]) {
   const groups = new Map<string, { label: string; count: number; cents: number }>();
   for (const s of spends) {
@@ -81,7 +81,7 @@ export function smallOnes(spends: Spend[]) {
 }
 
 /** What repeating bills cost per month and per year. */
-export function subscriptionCost(bills: { cents: number; cadence: "weekly" | "monthly" | "yearly" }[]) {
-  const yearCents = bills.reduce((n, b) => n + b.cents * { weekly: 52, monthly: 12, yearly: 1 }[b.cadence], 0);
+export function subscriptionCost(bills: { cents: number; cadence: "weekly" | "monthly" | "yearly" | "once" }[]) {
+  const yearCents = bills.reduce((n, b) => n + b.cents * { weekly: 52, monthly: 12, yearly: 1, once: 0 }[b.cadence], 0);
   return { yearCents, monthCents: Math.round(yearCents / 12) };
 }

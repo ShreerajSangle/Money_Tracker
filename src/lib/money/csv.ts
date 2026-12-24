@@ -10,7 +10,8 @@ export function toCsv(rows: Movement[], budgetName: (id: string | null) => strin
     const { from, to } = t.kind === "savings" ? transferOf(t) : t.delta_cents < 0 ? { from: t.to_savings_id, to: undefined } : { from: undefined, to: t.to_savings_id };
     return [from, to].map((x) => (x === undefined ? "" : cell(accountName(x))));
   };
-  const line = (t: Movement) => [t.occurred_on, cell(t.label), t.kind, cell(budgetName(t.category_id)), ((t.kind === "savings" ? Math.abs(t.delta_cents) : t.delta_cents) / 100).toFixed(2), ...accounts(t), t.total_cents === null ? "" : (t.total_cents / 100).toFixed(2), t.people ?? ""].join(",");
+  const line = (t: Movement) => [t.occurred_on, cell(t.label), t.kind, cell(budgetName(t.category_id)), ((t.kind === "savings" ? Math.abs(t.delta_cents) : t.delta_cents) / 100).toFixed(2), ...accounts(t), t.total_cents === null ? "" : (t.total_cents / 100).toFixed(2), t.people ?? "",
+    t.parts ? cell(t.parts.map((p) => `${budgetName(p.category_id) || "No budget"} ${(p.cents / 100).toFixed(2)}`).join(", ")) : ""].join(",");
   // The mark at the start tells Excel the file is UTF-8, so é and € survive.
-  return "\uFEFF" + [`Date,Name,Type,Budget,Amount in ${currency},From account,To account,Whole shared cost,Split between`, ...rows.map(line)].join("\r\n") + "\r\n";
+  return "\uFEFF" + [`Date,Name,Type,Budget,Amount in ${currency},From account,To account,Whole shared cost,People sharing,Split between budgets`, ...rows.map(line)].join("\r\n") + "\r\n";
 }

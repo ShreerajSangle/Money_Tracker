@@ -12,17 +12,19 @@
     "backup": "node --env-file=.env.local scripts/backup.mjs save",
     "backup:restore": "node --env-file=.env.local scripts/backup.mjs restore",
     "demo": "next build && node tests/e2e/demo.mjs",
-    "test:e2e": "next build && { node tests/e2e/login.mjs & login=$!; E2E_PORT=3179 node tests/e2e/months.mjs & months=$!; E2E_PORT=3180 node tests/e2e/accounts.mjs & accounts=$!; E2E_PORT=3178 node tests/e2e/money.mjs && wait $login && wait $months && wait $accounts; }"
+    "test:e2e": "next build && { node tests/e2e/login.mjs & login=$!; E2E_PORT=3179 node tests/e2e/months.mjs & months=$!; E2E_PORT=3180 node tests/e2e/accounts.mjs & accounts=$!; E2E_PORT=3178 node tests/e2e/money.mjs && wait $login && wait $months && wait $accounts; } && E2E_PORT=3181 node tests/e2e/smart.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
+    "fflate": "0.8.4",
     "lucide-react": "^1.96.0",
     "motion": "^15.0.3",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "^0.0.1",
+    "unpdf": "3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

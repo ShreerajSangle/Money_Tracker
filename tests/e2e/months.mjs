@@ -25,7 +25,7 @@ await run(100, async (db) => {
   const balance = () => one("select coalesce(sum(delta_cents), 0)::int from transactions where user_id = $1", sam);
   const me = await signIn("sam@example.com"), sheet = me.getByRole("dialog");
   await go(me, "start");
-  await setUp(me, { main: "2000", budgets: { Food: "300", Groceries: "200" }, pay: async () => {
+  await setUp(me, { main: "2000", budgets: { "Eating out & takeaways": "300", Groceries: "200" }, pay: async () => {
     await me.getByLabel("How often you’re paid").selectOption("weekly");
     await me.getByLabel("Payday", { exact: true }).selectOption(String((new Date(`${today}T00:00:00Z`).getUTCDay() + 3) % 7 || 7));
     await me.getByLabel("Cushion").fill("0");
@@ -88,14 +88,14 @@ await run(100, async (db) => {
   // The sharing table from the plan, both ways round.
   await go(me, "spending");
   const main = me.getByRole("main"), what = main.getByLabel("What did you buy?"), bank = await balance();
-  await what.fill("electricity 100"); await main.getByText("Share this cost").click();
+  await what.fill("electricity 100"); await main.getByText("Share this cost").click(); await main.getByText("Equally", { exact: true }).click();
   assert.equal(await main.getByLabel("How many people, counting you").inputValue(), "", "no household size is assumed");
   await main.getByLabel("How many people, counting you").fill("4"); await main.getByText("Someone else", { exact: true }).click();
   await see(me, "Your share is €25 of €100."); await press(me, "Add spending"); await settles(balance, bank - 2500, "only the share left the bank");
   await see(me, "your share of €100"); await see(me, "€25 spent this week.");
   assert.equal(await me.getByText("Owed to you").count(), 0);
   await go(me, "spending");
-  await what.fill("gas 100"); await main.getByText("Share this cost").click();
+  await what.fill("gas 100"); await main.getByText("Share this cost").click(); await main.getByText("Equally", { exact: true }).click();
   assert.equal(await main.getByLabel("How many people, counting you").inputValue(), "4", "the last household size is offered");
   await main.getByText("I paid it all").click(); await see(me, "The other €75 will be owed to you.");
   // A real picture, made smaller on the device before it is sent.
@@ -145,7 +145,7 @@ await run(100, async (db) => {
   step("deleting a shared cost undoes the loan, the repayments and the file");
 
   // A repeating bill, paid for everyone.
-  await go(me, "bills"); await me.getByRole("button", { name: "Add a bill" }).first().click(); await sheet.getByLabel("Name").fill("Internet"); await sheet.getByLabel("Amount").fill("60"); await sheet.getByText("Share this cost").click();
+  await go(me, "bills"); await me.getByRole("button", { name: "Add a bill" }).first().click(); await sheet.getByLabel("Name").fill("Internet"); await sheet.getByLabel("Amount").fill("60"); await sheet.getByText("Share this cost").click(); await sheet.getByText("Equally", { exact: true }).click();
   await sheet.getByLabel("How many people, counting you").fill("3"); await sheet.getByText("The full bill").click(); await sheet.getByLabel("Next due").fill(plusDays(1)); await press(me, "Add bill"); await sheet.waitFor({ state: "detached" });
   await me.getByRole("button", { name: "Mark Internet, €60, as paid" }).first().click(); await settles(balance, bank - 8500, "the full bill left the bank"); await settles(owed, 4000, "two shares are owed");
   // Week, month and report all read the same records.

@@ -5,13 +5,17 @@ import { startTransition, useEffect, useId, useOptimistic, useRef, useState, typ
 import { addPay, addSpending, payBill, payDebt, removeItem, removeMovement, saveSavings, setAmount, setCategory, transfer } from "@/app/actions/money";
 import { amountText } from "@/lib/money/format";
 import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
+import { AddFiles } from "./add-files";
 import { useMoney } from "./currency";
 import { ActionForm, Sheet } from "./action-form";
 import { Field } from "./forms";
 import { iconNames } from "./icon-names";
 import { icons } from "./icons";
+import { budgetOptions } from "./options";
 import { ReceiptField } from "./receipt-field";
+import { PartsField } from "./parts-field";
 import { ShareFields, type Shared } from "./share-fields";
+import type { Part } from "@/lib/money/plan";
 
 export type Choice = { id: string; name: string; icon: string; color: string };
 export type Account = { id: string; name: string };
@@ -55,12 +59,17 @@ export function IconPicker({ value }: { value: string }) {
 }
 
 /** An amount that may be split with other people. */
-export function SharedAmount({ defaultValue, now, lastPeople, kind }: { defaultValue?: string; now?: Shared; lastPeople: number | null; kind: "spending" | "bill" }) {
-  const [text, setText] = useState(defaultValue ?? "");
+export function SharedAmount({ defaultValue, now, lastPeople, kind, budget }: {
+  defaultValue?: string; now?: Shared; lastPeople: number | null; kind: "spending" | "bill"; budget?: { value: string; parts?: Part[] | null; options: [string, string][] };
+}) {
+  const [text, setText] = useState(defaultValue ?? ""), [split, setSplit] = useState(!!budget?.parts);
   return (
     <>
       <Field label="Amount" name="amount" inputMode="decimal" autoComplete="off" maxLength={18} placeholder="40" defaultValue={defaultValue} onChange={(e) => setText(e.target.value)} hint={now ? "The full amount, before splitting." : undefined} required />
       <ShareFields cents={parseAmount(text)} now={now} lastPeople={lastPeople} kind={kind} />
+      {budget && !split && <Select label="Budget" name="category" defaultValue={budget.value} options={budget.options} />}
+      {budget && split && <input type="hidden" name="category" value="" />}
+      {budget && <PartsField cents={parseAmount(text)} now={budget.parts} options={budget.options} onChange={setSplit} />}
     </>
   );
 }
@@ -88,13 +97,19 @@ export function AccountSelect({ savings, ...props }: { savings: Account[] } & Om
 
 export type AccountDetails = { savings: Account[]; today: string; since: string };
 
-export function AddPay({ savings, today, since }: AccountDetails) {
+export function AddPay({ savings, today, since, choices = [] }: AccountDetails & { choices?: Choice[] }) {
+  const [what, setWhat] = useState("pay");
   return (
     <ActionForm action={addPay} submit="Save it">
       <Amount label="What you received" name="amount" placeholder="450" required />
       <Field label="Day it arrived" name="day" type="date" defaultValue={today} min={since} max={today} hint="It counts in the week and month of this day." required />
-      <Select label="What is it?" name="what" options={[["pay", "Salary"], ["other", "Other money in"]]} />
-      <PaidInto savings={savings} />
+      <Select label="What is it?" name="what" value={what} onChange={(e) => setWhat(e.target.value)} options={[["pay", "Salary"], ["other", "Other money in"], ["refund", "A refund"]]} />
+      {what === "refund" ? (
+        <>
+          <Field label="Who refunded you" name="label" maxLength={120} placeholder="Zara" autoComplete="off" required />
+          <Select label="Budget it comes off" name="category" options={budgetOptions(choices)} />
+        </>
+      ) : <PaidInto savings={savings} />}
     </ActionForm>
   );
 }
@@ -124,18 +139,19 @@ export function SavingsForm({ account }: { account?: Account & { balanceCents: n
   );
 }
 
+/** `smart`: photos can be read. */
 export type AddDetails = { choices: Choice[]; today: string; since: string; lastPeople: number | null };
 
 /** The phone's middle button: spending first, since it's needed most, then salary, and transfers for people with two accounts. */
-export function AddAny({ savings, ...add }: AddDetails & { savings: Account[] }) {
+export function AddAny({ savings, smart, ...add }: AddDetails & { savings: Account[]; smart: boolean }) {
   const [what, setWhat] = useState("Spending");
   const accounts = { savings, today: add.today, since: add.since };
   return (
     <>
       <div className="mb-4 flex flex-wrap gap-1.5">
-        {["Spending", "Salary", ...(savings.length ? ["Transfer"] : [])].map((v) => <button key={v} type="button" className="chip" aria-pressed={what === v} onClick={() => setWhat(v)}>{v}</button>)}
+        {["Spending", "Salary", ...(savings.length ? ["Transfer"] : []), "Files"].map((v) => <button key={v} type="button" className="chip" aria-pressed={what === v} onClick={() => setWhat(v)}>{v}</button>)}
       </div>
-      {what === "Spending" ? <QuickAdd {...add} /> : what === "Salary" ? <AddPay {...accounts} /> : <TransferForm {...accounts} />}
+      {what === "Spending" ? <QuickAdd {...add} /> : what === "Salary" ? <AddPay {...accounts} choices={add.choices} /> : what === "Transfer" ? <TransferForm {...accounts} /> : <AddFiles smart={smart} />}
     </>
   );
 }
@@ -168,13 +184,14 @@ export function QuickAdd({ choices, today, since, lastPeople, compact = false }:
   );
 }
 
-export function CategorySelect({ payment, value, label, choices }: { payment: string; value: string; label: string; choices: Choice[] }) {
-  const [shown, setShown] = useOptimistic(value);
+export function CategorySelect({ payment, value, label, choices, split = false }: { payment: string; value: string; label: string; choices: Choice[]; split?: boolean }) {
+  const [shown, setShown] = useOptimistic(split ? "split" : value);
   const [failed, setFailed] = useState(false);
   return (
     <div>
       <select className="field small" aria-label={`Budget for ${label}`} aria-invalid={failed || undefined} value={shown}
         onChange={(e) => { const next = e.target.value; startTransition(async () => { setShown(next); const result = await setCategory(payment, next); setFailed(!!result.error); }); }}>
+        {split && <option value="split" disabled>Split</option>}
         <option value="">No budget</option>
         {choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>

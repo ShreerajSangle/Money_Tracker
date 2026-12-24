@@ -29,7 +29,7 @@ function Place({ href, label, icon: Icon, here }: { href: string; label: string;
   );
 }
 
-export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add: (AddDetails & { savings: Account[] }) | null }) {
+export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add: (AddDetails & { savings: Account[]; smart: boolean }) | null }) {
   const path = usePathname();
   const elsewhere = [...places.filter((p) => !onPhoneBar.includes(p.href)), { href: "/account", label: "Account", icon: User }, ...(owner ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : [])];
   const inMore = elsewhere.some((p) => p.href === path);
@@ -53,7 +53,7 @@ export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add:
         {places.slice(0, 2).map((p) => <li key={p.href} className="relative"><Place {...p} here={path === p.href} /></li>)}
         <li className="grid place-items-center">
           {add ? (
-            <Sheet title="Add" label="Add spending, salary or a transfer" className="grid size-14 cursor-pointer place-items-center rounded-full bg-solid text-on-solid active:scale-95" trigger={<Plus aria-hidden size={26} />}>
+            <Sheet title="Add" label="Add spending, salary, a transfer or files" className="grid size-14 cursor-pointer place-items-center rounded-full bg-solid text-on-solid active:scale-95" trigger={<Plus aria-hidden size={26} />}>
               <AddAny {...add} />
             </Sheet>
           ) : <Link href="/start" aria-label="Set up" className="grid size-14 place-items-center rounded-full bg-solid text-on-solid"><Plus aria-hidden size={26} /></Link>}

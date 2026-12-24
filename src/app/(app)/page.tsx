@@ -14,6 +14,7 @@ import { addDays, paydaysBetween, type Day } from "@/lib/money/dates";
 import { amountText, longDay, plural, shortDay, weekdayName, type MoneyText } from "@/lib/money/format";
 import { loadMoney, type Money } from "@/lib/money/load";
 import { forecast, history } from "@/lib/money/plan";
+import { toReview } from "@/lib/smart/review";
 
 export const metadata = { title: "Overview" };
 
@@ -32,6 +33,7 @@ function remark(m: Money) {
 
 export default async function Page({ searchParams }: PageProps<"/">) {
   const [m, { view }] = await Promise.all([loadMoney("/"), searchParams]);
+  const waiting = await toReview(m);
   const { money, moneyRound } = m;
   const { safe, today } = m;
   const month = view === "month";
@@ -48,7 +50,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
   const latest = m.recent.filter((t) => t.kind !== "opening" && t.kind !== "adjustment").slice(0, 5);
   const byId = new Map([...m.budgets, ...m.bills, ...m.goals, ...m.debts].map((x) => [x.id, x]));
   const used = safe.safeCents + m.spentCents;
-  const monthSpent = m.monthly.reduce((n, b) => n + b.spentCents, 0), monthLimit = m.monthly.reduce((n, b) => n + b.limitCents, 0);
+  const limited = m.monthly.filter((b) => !b.noLimit), monthSpent = limited.reduce((n, b) => n + b.spentCents, 0), monthLimit = limited.reduce((n, b) => n + b.limitCents, 0);
   // Without a fixed payday, plans run to the end of the week.
   const fixed = m.pay.cadence !== "irregular", weeklyPay = m.pay.cadence === "weekly";
   const savings = m.savings.map(({ id, name }) => ({ id, name }));
@@ -60,7 +62,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
           <PageHead today={today}
             title={safe.missingCents ? `You’re ${money(safe.missingCents)} short.` : `You can spend ${moneyRound(safe.perDayCents)} a day.`}
             remark={remark(m)}
-            facts={[<>{fixed ? "Payday" : "A new week"} in <b>{plural(safe.days, "day")}</b></>]}
+            facts={[<>{fixed ? "Payday" : "A new week"} in <b>{plural(safe.days, "day")}</b></>, ...(waiting ? [<Link key="review" href="/spending#review" className="font-medium text-ink underline underline-offset-4">{plural(waiting, "entry", "entries")} to review</Link>] : [])]}
           />
           {m.unanswered.length > 0 ? (
             <Card title={`Pay for ${longDay(m.unanswered[0])}`} icon={Wallet}>
@@ -122,22 +124,22 @@ export default async function Page({ searchParams }: PageProps<"/">) {
               .map(([name, cents]) => <div key={name} className="flex justify-between gap-4"><dt>{name}</dt><dd className="font-semibold">{money(cents)}</dd></div>)}
           </dl>
         </Card>
-        <Card title="This month’s budgets" icon={ChartPie} className="order-5" badge={m.monthly.length > 0 && <Badge>{monthSpent > monthLimit ? `${money(monthSpent - monthLimit)} over` : `${money(monthLimit - monthSpent)} left`}</Badge>}>
+        <Card title="This month’s budgets" icon={ChartPie} className="order-5" badge={limited.length > 0 && <Badge>{monthSpent > monthLimit ? `${money(monthSpent - monthLimit)} over` : `${money(monthLimit - monthSpent)} left`}</Badge>}>
           {m.monthly.length === 0 ? (
             <Empty title="No monthly budgets yet." action={<Link href="/budgets" className="button">Add a budget</Link>}>A monthly limit for food, fun or anything else shows you where the money goes.</Empty>
           ) : (
             <>
-              <Ring money={money} parts={m.monthly.map((b) => ({ name: b.name, cents: b.spentCents, color: `var(--${b.color})` }))} of={monthLimit}>
+              <Ring money={money} parts={limited.map((b) => ({ name: b.name, cents: Math.max(0, b.spentCents), color: `var(--${b.color})` }))} of={monthLimit}>
                 <p className="text-3xl font-semibold tracking-tight">{moneyRound(monthSpent)}</p>
-                <p className="text-soft">of {money(monthLimit)}</p>
+                <p className="text-soft">{limited.length ? `of ${money(monthLimit)}` : "no limits set"}</p>
               </Ring>
-              <ul className="mt-6 grid gap-4">
+              <ul className="mt-6 grid grid-cols-1 gap-4">
                 {m.monthly.map((b) => (
                   <li key={b.id} className="flex items-center gap-3">
                     <ItemIcon icon={b.icon} color={b.color} />
                     <div className="min-w-0 flex-1">
-                      <p className="mb-2 flex justify-between gap-3"><span className="truncate font-medium">{b.name}</span><span className="whitespace-nowrap"><b className={`font-semibold ${b.spentCents > b.limitCents ? "text-alert" : ""}`}>{money(b.spentCents)}</b> <span className="text-soft">of {money(b.limitCents)}</span></span></p>
-                      <Bar value={b.spentCents} of={b.limitCents} color={`var(--${b.color})`} label={b.name} />
+                      <p className="mb-2 flex justify-between gap-3"><span className="min-w-0 truncate font-medium">{b.name}</span><span className="whitespace-nowrap"><b className={`font-semibold ${!b.noLimit && b.spentCents > b.limitCents ? "text-alert" : ""}`}>{money(b.spentCents)}</b> <span className="text-soft">{b.noLimit ? "no limit" : `of ${money(b.limitCents)}`}</span></span></p>
+                      {!b.noLimit && <Bar value={b.spentCents} of={b.limitCents} color={`var(--${b.color})`} label={b.name} />}
                     </div>
                   </li>
                 ))}
@@ -156,7 +158,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
             {([["Received this week", m.receivedWeekCents], ["Received this month", m.receivedMonthCents]] as const).map(([name, cents]) => <div key={name} className="flex justify-between gap-4"><dt className="text-soft">{name}</dt><dd className="font-semibold">{money(cents)}</dd></div>)}
           </dl>
           <div className="mt-auto grid gap-2">
-            <Sheet title="Salary received" className="button" trigger={<><Wallet aria-hidden size={18} />Salary received</>}><AddPay savings={savings} today={today} since={m.openedOn} /></Sheet>
+            <Sheet title="Salary received" className="button" trigger={<><Wallet aria-hidden size={18} />Salary received</>}><AddPay savings={savings} today={today} since={m.openedOn} choices={m.budgets} /></Sheet>
             {savings.length > 0
               ? <Sheet title="Move money" className="button button-quiet" trigger={<><ArrowLeftRight aria-hidden size={18} />Move money</>}><TransferForm savings={savings} today={today} since={m.openedOn} /></Sheet>
               : <Sheet title="Add an account" className="button button-quiet" trigger={<><Plus aria-hidden size={18} />Add an account</>}><SavingsForm /></Sheet>}
@@ -181,7 +183,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
                 return (
                   <li key={t.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
                     <ItemIcon icon={item?.icon} color={item?.color} />
-                    <div className="min-w-0 flex-1"><p className={`font-medium ${t.kind === "savings" ? "break-words" : "truncate"}`}>{t.kind === "savings" ? m.transferText(t) : t.label}</p><p className="small text-soft">{item && item.name !== t.label ? item.name : { bill: "Bill", goal: "Goal", debt: "Debt", income: `Into ${m.accountName(t.to_savings_id).replace(/^Main/, "main")}`, savings: "Transfer", lent: "Paid for others", repaid: "Paid back to you" }[t.kind as string] ?? "No budget"}</p></div>
+                    <div className="min-w-0 flex-1"><p className={`font-medium ${t.kind === "savings" ? "break-words" : "truncate"}`}>{t.kind === "savings" ? m.transferText(t) : t.label}</p><p className="small text-soft">{t.parts ? "Split between budgets" : item && item.name !== t.label ? item.name : { bill: "Bill", goal: "Goal", debt: "Debt", income: `Into ${m.accountName(t.to_savings_id).replace(/^Main/, "main")}`, savings: "Transfer", lent: "Paid for others", refund: "Refund", repaid: "Paid back to you" }[t.kind as string] ?? "No budget"}</p></div>
                     <div className="text-right"><p className="font-semibold">{t.delta_cents > 0 && t.kind !== "savings" ? "+" : ""}{money(t.kind === "adjustment" ? t.delta_cents : Math.abs(t.delta_cents))}</p><p className="small text-soft">{dayLabel(t.occurred_on, today)}</p></div>
                   </li>
                 );

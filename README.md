@@ -21,6 +21,10 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 
    Open the link it prints, choose a password, connect your authenticator, then enter what you already have, your budgets and your pay schedule. If you ever lose every device, run it with `--recover` instead.
 
+## Read photos and suggest budgets (optional)
+
+Put a [Groq](https://console.groq.com) key in `.env.local` and in Vercel as `GROQ_API_KEY`, and `DEFAULT_MODELS=openai/gpt-oss-20b`. Then turn on Zero Data Retention under Data Controls in Groq. Each person still has to switch on **Smart entry** in Account. Without a key, everything else works, statements included.
+
 ## Back up
 
 Supabase's free plan keeps no backups, so save one yourself, weekly if you can:
@@ -46,7 +50,7 @@ It prints your own link to get back in. Supabase never gives out passwords or au
 | `pnpm demo` | Opens the app with made-up money at http://localhost:3100. No Supabase needed, and nothing is kept |
 | `pnpm dev` | Runs the app at http://localhost:3000 |
 | `pnpm test` | Money, session and database privacy tests |
-| `pnpm test:e2e` | Builds the app and walks through login and every money screen in Chrome, against a stand-in for Supabase. Add `SHOTS=<folder>` to save pictures |
+| `pnpm test:e2e` | Builds the app and walks through login and every money screen in Chrome, against stand-ins for Supabase and Groq. Add `SHOTS=<folder>` to save pictures |
 | `pnpm typecheck` / `pnpm lint` | Code checks |
 
 ## How the money works
@@ -64,9 +68,20 @@ It prints your own link to get back in. Supabase never gives out passwords or au
 - Habits compare with your own usual week, and stay quiet until there are four full weeks. See `src/lib/money/habits.ts`.
 - Colours are named after the palette and set once, at the top of `src/app/globals.css`.
 
+## How smart entry works
+
+- Photos, PDFs and statements become drafts. A draft counts nowhere until its owner approves it, and nothing merges or changes a recorded payment without a press.
+- Statements (Revolut Excel or CSV, and similar) are read by `src/lib/smart/statement.ts`, never by Groq. Each row gets a fingerprint, so adding a file twice adds nothing.
+- Groq copies the text of a photo, then a second model sorts it into payments. `src/lib/smart/facts.ts` drops any amount, date or item that isn't in that text. The text model is the `DEFAULT_MODELS` setting. It can't see pictures, so the photo model is named in `src/lib/smart/groq.ts`. `facts.ts` also marks what must be asked about, whatever the model said: an amount that isn't the written total, money coming in, and words that try to steer the AI.
+- Suggestions come from the app's rules, then the person's earlier choices, then Groq. What was suggested and what was confirmed are both kept.
+- After 200 approved entries, a small model is trained on the person's own older ones and tested on the newest 30%. It's used only while it does better. Nothing is shared between people.
+- Warnings are plain rules in `src/lib/smart/checks.ts`. Report sentences and figures come from `src/lib/money/insights.ts`, never from Groq.
+
 ## Rules to keep
 
 - Every money table needs the "own rows" and "cleared only" policies. Copy them from the first migration.
 - `src/lib/supabase/admin.ts` must never read a money table. Only `scripts/backup.mjs` does, on your own computer.
 - A new table must be added to the list in `scripts/backup.mjs`. A test fails until it is.
+- `src/lib/smart/groq.ts` is the only file that talks to Groq, and nothing calls it for someone who has Smart entry off.
+- Never log the contents of a file, a payment or a reply from Groq.
 - Every page and action starts with `requireMember()` or `requireOwner()`.

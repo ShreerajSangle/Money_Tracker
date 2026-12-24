@@ -12,7 +12,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { createClient } from "@supabase/supabase-js";
 
 // Parents before the rows that point at them, which is the order a restore needs.
-export const tables = ["members", "settings", "categories", "savings", "bills", "goals", "debts", "transactions", "budget_moves", "activity_log"];
+export const tables = ["members", "settings", "categories", "savings", "bills", "goals", "debts", "transactions", "budget_moves", "uploads", "drafts", "activity_log"];
 const sortBy = { members: "user_id", settings: "user_id" };
 const madeByDatabase = { transactions: ["bank_cents", "filed_under"], activity_log: ["id"] };
 const mark = Buffer.from("MONEYBK1");
@@ -65,7 +65,7 @@ export async function takeCopy(db) {
   }
   // shortcut: holds every receipt in memory, stream them to the file if they ever pass about 300 MB.
   const receipts = {};
-  for (const path of new Set(copy.rows.transactions.map((t) => t.receipt_path))) {
+  for (const path of new Set([...copy.rows.transactions.map((t) => t.receipt_path), ...copy.rows.uploads.map((u) => u.path)])) {
     if (!path) continue;
     const file = ok(await db.storage.from("receipts").download(path));
     receipts[path] = { type: file.type, data: Buffer.from(await file.arrayBuffer()).toString("base64") };

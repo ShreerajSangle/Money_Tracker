@@ -14,13 +14,13 @@ export function Bar({ value, of, color = "var(--ink)", label }: { value: number;
 
 /** Parts of a whole, in one bar with a list of names and amounts under it. */
 export function Split({ parts, label, money }: { money: MoneyText; parts: { name: string; cents: number; color: string }[]; label: string }) {
-  const whole = parts.reduce((n, p) => n + p.cents, 0);
+  const whole = parts.reduce((n, p) => n + Math.max(0, p.cents), 0); // refunds can take one below zero
   return (
     <div>
       {parts.length > 1 && <div role="img" aria-label={label} className="mb-4 flex h-6 gap-0.5 overflow-hidden rounded-lg bg-well">
         {parts.filter((p) => p.cents > 0).map((p) => <div key={p.name} style={{ width: `${(p.cents / whole) * 100}%`, background: p.color }} />)}
       </div>}
-      <ul className="grid gap-2">
+      <ul className="grid grid-cols-1 gap-2">
         {parts.map((p) => (
           <li key={p.name} className="flex items-center gap-2.5">
             <svg aria-hidden width="12" height="12" className="shrink-0"><rect width="12" height="12" rx="3" fill={p.color} /></svg>

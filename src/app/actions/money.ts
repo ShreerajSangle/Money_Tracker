@@ -3,39 +3,19 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
-import { colorNames, iconNames, starterBudgets } from "@/components/icon-names";
+import { starterBudgets } from "@/components/icon-names";
 import { requireMember } from "@/lib/access";
-import { addDays, daysBetween, MONDAY, payCadences, paydaysBetween, todayIn, weekday, type Day } from "@/lib/money/dates";
+import { addDays, MONDAY, payCadences, todayIn, weekday, type Day } from "@/lib/money/dates";
 import { currencyCodes, shortDay } from "@/lib/money/format";
 import { loadMoney, type Money } from "@/lib/money/load";
 import { MAX_CENTS, parseAmount, parseBalance, parseQuickAdd } from "@/lib/money/parse";
-import { shareOf } from "@/lib/money/plan";
+import { amount, day, failed, freshColor, icon, id, name, optionalAmount, optionalId, paydayFor, positive, read, readParts, readShare, saved, type Action, type MoneyState } from "@/lib/money/record";
 import { deleteReceipt, storeReceipt } from "@/lib/receipts";
-
-/** `done` changes on every success, so a form knows to clear or close itself. */
-export type MoneyState = { error?: string; done?: number; note?: string };
-type Action = (state: MoneyState, form: FormData) => Promise<MoneyState>;
-
-const id = z.uuid();
-const day = z.iso.date();
-const name = (max: number) => z.string().trim().min(1).max(max);
-const amount = z.string().transform((v, ctx) => parseAmount(v) ?? (ctx.addIssue("not an amount"), z.NEVER));
-const optionalAmount = z.string().transform((v, ctx) => (v.trim() === "" ? 0 : parseAmount(v) ?? (ctx.addIssue("not an amount"), z.NEVER)));
-const positive = amount.refine((n) => n > 0);
-const icon = z.enum(iconNames);
-const optionalId = z.union([z.literal("").transform(() => null), id]);
-
-const failed: MoneyState = { error: "That wasn’t saved. Try again in a moment." };
-function saved(error: { code?: string } | null, note?: string): MoneyState {
-  if (error?.code === "23505") return { error: "That’s already recorded." };
-  if (error) return failed;
-  revalidatePath("/", "layout"); // every screen draws on the same figures
-  return { done: Date.now(), note };
-}
-/** The first colour nobody is using yet, so neighbours look different. */
-const freshColor = (used: { color: string }[]) => colorNames.find((c) => !used.some((u) => u.color === c)) ?? colorNames[used.length % colorNames.length];
-const read = <T extends z.ZodType>(shape: T, form: FormData) => shape.safeParse(Object.fromEntries(form));
+import { isNew } from "@/lib/smart/entry";
+import { readWaiting } from "@/lib/smart/read";
+import { adviser, draftFrom } from "@/lib/smart/suggest";
 
 // Setup and settings --------------------------------------------------------
 
@@ -151,15 +131,18 @@ export const confirmPay: Action = async (_, form) => {
 
 export const addPay: Action = async (_, form) => {
   const m = await loadMoney("/reports");
-  const input = read(z.object({ amount: positive, day, what: z.enum(["pay", "other"]) }), form);
+  const input = read(z.object({ amount: positive, day, what: z.enum(["pay", "other", "refund"]) }), form);
   if (!input.success) return { error: "Enter what you received, like 450, and the day it arrived." };
   const { amount: cents, day: on, what } = input.data;
+  if (what === "refund") {
+    const from = name(120).safeParse(form.get("label")), category = optionalId.safeParse(form.get("category") ?? "");
+    if (!from.success || !category.success) return { error: "Say who refunded you, and which budget it came from." };
+    if (on > m.today || on < m.openedOn) return { error: `Choose a day from ${shortDay(m.openedOn)} to today.` };
+    const { error } = await m.db.from("transactions").insert({ kind: "refund", delta_cents: cents, label: from.data, category_id: category.data, occurred_on: on });
+    return saved(error, `${m.money(cents)} back from ${from.data}. It comes off your spending, and isn’t counted as income.`);
+  }
   if (what === "other") return recordPay(m, form, cents, on, null, "Other money in");
-  // Pay a few days early or late still answers for its payday, so the app doesn't ask again.
-  const near = m.pay.cadence === "weekly" ? 3 : 7;
-  const payday = m.pay.cadence === "irregular" || on < addDays(m.today, -55) ? undefined
-    : paydaysBetween(addDays(on, -near), addDays(on, near + 1), m.pay).filter((d) => !m.answered.has(d)).sort((a, b) => Math.abs(daysBetween(a, on)) - Math.abs(daysBetween(b, on)))[0];
-  return recordPay(m, form, cents, on, payday ?? null, "Salary");
+  return recordPay(m, form, cents, on, paydayFor(m, on, m.answered), "Salary");
 };
 
 export const editPay: Action = async (_, form) => {
@@ -173,28 +156,30 @@ export const editPay: Action = async (_, form) => {
 
 // Spending ------------------------------------------------------------------
 
-/** How a cost is split, from the "Share this cost" fields. The same for spending and for bills. */
-function readShare(form: FormData, cents: number) {
-  if (!form.get("shared")) return { share: cents, whole: null, split: null, paidAll: false };
-  const people = z.coerce.number().int().min(2).max(50).safeParse(form.get("people"));
-  if (!people.success) return { error: "Enter how many people share this, counting you. It should be 2 or more." };
-  if (form.get("paid") !== "me" && form.get("paid") !== "other") return { error: "Say who pays, so your bank balance stays right." };
-  const { share } = shareOf(cents, people.data);
-  if (share === 0) return { error: "That’s too little to share between so many." };
-  return { share, whole: cents, split: people.data, paidAll: form.get("paid") === "me" };
-}
-
 /** Saves a payment, what it lent to others, and its receipt. */
 async function savePayment(m: Money, form: FormData, payment: string | null, title: string, cents: number, budget: string | null, on: Day): Promise<{ error?: { code?: string } | null; problem?: string; share: number }> {
   const split = readShare(form, cents);
   if (split.error !== undefined) return { problem: split.error, share: 0 };
+  const pieces = readParts(form, cents, split.share, (category) => m.budgets.some((b) => b.id === category));
+  if (pieces.error) return { problem: pieces.error, share: 0 };
   const old = payment ? (await m.db.from("transactions").select("receipt_path").eq("id", payment).maybeSingle()).data?.receipt_path : null;
   const receipt = await storeReceipt(m.db, m.member.user_id, form.get("receipt"));
   if (receipt.error) return { problem: receipt.error, share: 0 };
-  const { error } = await m.db.rpc("save_spending", { payment, title, share: split.share, budget, on_day: on, whole: split.whole, split: split.split, paid_all: split.paidAll, receipt: receipt.path });
+  const { error } = await m.db.rpc("save_spending", { payment, title, share: split.share, budget: pieces.parts ? null : budget, on_day: on, whole: split.whole, split: split.split, paid_all: split.paidAll, receipt: receipt.path, pieces: pieces.parts });
   if (error) await deleteReceipt(m.db, receipt.path);
   else if (receipt.path) await deleteReceipt(m.db, old); // the new file takes the old one's place
   return { error, share: split.share };
+}
+
+/** Nothing is filed for them. The suggestion waits beside the payment until they say yes or no. */
+async function suggestBudget(m: Money, label: string, on: Day) {
+  const { data } = await m.db.from("transactions").select("id, delta_cents").eq("kind", "spending").eq("label", label).eq("occurred_on", on).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (!data) return;
+  const seen = { label, day: on, out: true, cents: -data.delta_cents, currency: m.settings.currency, items: [], doubts: [] };
+  const draft = { ...draftFrom(m, await adviser(m), seen, { source: "typed" }), payment_id: data.id };
+  if (!draft.asking && (!draft.entry.category || isNew(draft.entry.category))) return;
+  const { error } = await m.db.from("drafts").insert(draft);
+  if (!error && draft.asking) after(() => readWaiting(m));
 }
 
 export const addSpending: Action = async (_, form) => {
@@ -210,6 +195,7 @@ export const addSpending: Action = async (_, form) => {
   const category = input.data.category ?? recent.find((t) => t.kind === "spending" && t.category_id && t.label.toLowerCase() === item.label.toLowerCase())?.category_id ?? null;
   const result = await savePayment(m, form, null, item.label, item.cents, category, on);
   if (result.problem) return { error: result.problem };
+  if (!result.error && !category && !form.get("split")) await suggestBudget(m, item.label, on);
   return saved(result.error ?? null, result.share === item.cents ? `${item.label}, ${money(item.cents)}, added.` : `${item.label} added. Your share is ${money(result.share)} of ${money(item.cents)}.`);
 };
 
@@ -226,12 +212,21 @@ export const editSpending: Action = async (_, form) => {
   return saved(result.error ?? null);
 };
 
+export const editRefund: Action = async (_, form) => {
+  const { db, today, openedOn } = await loadMoney("/spending");
+  const input = read(z.object({ id, label: name(120), amount: positive, category: optionalId, day }), form);
+  if (!input.success) return { error: "Check the name, amount and day." };
+  if (input.data.day > today || input.data.day < openedOn) return { error: `Choose a day from ${shortDay(openedOn)} to today.` };
+  const { error } = await db.from("transactions").update({ label: input.data.label, delta_cents: input.data.amount, category_id: input.data.category, occurred_on: input.data.day }).eq("id", input.data.id).eq("kind", "refund");
+  return saved(error);
+};
+
 export const removeReceipt: Action = async (_, form) => {
   const { db } = await requireMember("/spending");
   const input = read(z.object({ id }), form);
   if (!input.success) return failed;
   const { data } = await db.from("transactions").select("receipt_path").eq("id", input.data.id).maybeSingle();
-  const { error } = await db.from("transactions").update({ receipt_path: null }).eq("id", input.data.id).eq("kind", "spending");
+  const { error } = await db.from("transactions").update({ receipt_path: null }).eq("id", input.data.id);
   if (!error) await deleteReceipt(db, data?.receipt_path);
   return saved(error);
 };
@@ -251,7 +246,8 @@ export async function setCategory(payment: string, category: string): Promise<Mo
   const { db } = await requireMember("/spending");
   const input = z.object({ payment: id, category: optionalId }).safeParse({ payment, category });
   if (!input.success) return failed;
-  const { error } = await db.from("transactions").update({ category_id: input.data.category }).eq("id", input.data.payment).eq("kind", "spending");
+  // One budget for all of it, so any split between budgets ends.
+  const { error } = await db.from("transactions").update({ category_id: input.data.category, parts: null }).eq("id", input.data.payment).in("kind", ["spending", "refund"]);
   return saved(error);
 }
 
@@ -298,7 +294,7 @@ export const moveBudget: Action = async (_, form) => {
 
 export const saveBill: Action = async (_, form) => {
   const { db, bills, savings, today } = await loadMoney("/bills");
-  const input = read(z.object({ id: optionalId, name: name(60), amount: positive, cadence: z.enum(["weekly", "monthly", "yearly"]), due: day, icon }), form);
+  const input = read(z.object({ id: optionalId, name: name(60), amount: positive, cadence: z.enum(["weekly", "monthly", "yearly", "once"]), due: day, icon }), form);
   if (!input.success) return { error: "Check the name, amount and next due date." };
   const { id: billId, due } = input.data;
   const existing = bills.find((b) => b.id === billId);

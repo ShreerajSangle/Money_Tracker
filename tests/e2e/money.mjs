@@ -1,7 +1,7 @@
 // Sets up money, records things, and checks that every screen agrees. Set SHOTS=<folder> for pictures.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { at, join, ownerLink, phoneSize, press, run, setUp, shot, site, step, visitor } from "./app.mjs";
+import { at, join, ownerLink, phoneSize, press, run, setUp, shot, site, step, tab, visitor } from "./app.mjs";
 
 const pages = ["", "spending", "spending?view=month", "budgets", "budgets?view=year", "bills", "goals", "debts", "reports", "account"];
 const file = (p) => p.replace("?view=", "-") || "overview";
@@ -21,12 +21,12 @@ await run(170, async (db) => {
   await press(me, "Continue"); assert.equal(await me.getByText("Step 1 of 3.").count(), 1, "a currency has to be chosen");
   await me.getByLabel("Your currency").selectOption({ label: "Euro, €" }); await me.getByLabel("In your main account").fill("lots");
   await press(me, "Continue"); await see(me, "Enter amounts as numbers");
-  await setUp(me, { main: "620", budgets: { Food: "320", Fun: "120" }, pay: async () => {
+  await setUp(me, { main: "620", budgets: { "Eating out & takeaways": "320", Entertainment: "120" }, pay: async () => {
     await me.getByLabel("How often you’re paid").selectOption("weekly"); await me.getByLabel("Payday", { exact: true }).selectOption(String(payday));
     await me.getByLabel("A typical pay").fill("lots"); await me.getByLabel("Cushion").fill("100");
   } });
   await press(me, "Start tracking"); await me.getByRole("alert").filter({ visible: true }).first().waitFor();
-  await press(me, "Back"); assert.equal(await me.getByLabel("Food").inputValue(), "320", "typing is kept after a mistake"); await press(me, "Continue");
+  await press(me, "Back"); assert.equal(await me.getByLabel("Eating out & takeaways").inputValue(), "320", "typing is kept after a mistake"); await press(me, "Continue");
   await me.getByLabel("How often you’re paid").selectOption("weekly"); await me.getByLabel("Payday", { exact: true }).selectOption(String(payday)); await me.getByLabel("A typical pay").fill("450"); await me.getByLabel("Cushion").fill("100");
   await press(me, "Start tracking"); await at(me, "/");
   await see(me, "You can spend €173 a day."); // (620 − 100) ÷ 3
@@ -37,7 +37,7 @@ await run(170, async (db) => {
   await me.goto(site);
   const quick = me.getByRole("main").getByLabel("What did you buy?");
   await quick.fill("coffee"); await press(me, "Add spending"); await see(me, "Write what it was and how much");
-  await quick.fill("coffee 4.50"); await me.getByRole("main").getByText("Food", { exact: true }).first().click(); await press(me, "Add spending");
+  await quick.fill("coffee 4.50"); await me.getByRole("main").getByText("Eating out & takeaways", { exact: true }).first().click(); await press(me, "Add spending");
   await see(me, "You can spend €171 a day.");
   await quick.fill("Coffee 3,50"); await press(me, "Add spending");
   await settles(() => balance(db), 61200, "two coffees");
@@ -52,8 +52,8 @@ await run(170, async (db) => {
   await me.getByRole("dialog").getByLabel("Name").fill("Lunch"); await me.getByRole("dialog").getByLabel("Amount").fill("12.50"); await press(me, "Save");
   await me.getByRole("dialog").waitFor({ state: "detached" });
   await settles(() => balance(db), 60300, "edited");
-  await me.getByLabel("Budget for Lunch").selectOption({ label: "Fun" });
-  await settles(async () => (await db.query("select c.name from transactions t join categories c on c.id = t.category_id where label = 'Lunch'")).rows[0].name, "Fun");
+  await me.getByLabel("Budget for Lunch").selectOption({ label: "Entertainment" });
+  await settles(async () => (await db.query("select c.name from transactions t join categories c on c.id = t.category_id where label = 'Lunch'")).rows[0].name, "Entertainment");
   await me.getByLabel("Search payments by name").fill("lun"); await press(me, "Search"); await me.waitForURL(/q=lun/); await me.getByRole("button", { name: "Edit Lunch" }).waitFor();
   assert.equal(await me.getByRole("button", { name: /^Edit / }).count(), 1, "search finds one");
   await press(me, "Delete Lunch"); await see(me, "No payments match.");
@@ -61,8 +61,8 @@ await run(170, async (db) => {
   step("payments can be edited, moved, searched and deleted");
 
   await me.goto(`${site}/budgets`);
-  await me.getByRole("button", { name: "Food: €10 more a month" }).click(); await me.getByRole("button", { name: "Food: €10 more a month" }).click();
-  await settles(async () => Number((await db.query("select limit_cents::int n from categories where name = 'Food'")).rows[0].n), 34000, "two quick presses");
+  await me.getByRole("button", { name: "Eating out & takeaways: €10 more a month" }).click(); await me.getByRole("button", { name: "Eating out & takeaways: €10 more a month" }).click();
+  await settles(async () => Number((await db.query("select limit_cents::int n from categories where name = 'Eating out & takeaways'")).rows[0].n), 34000, "two quick presses");
   await see(me, "€455.50 left this month.");
   await press(me, "Move €10"); await see(me, "with €10 moved in");
   await see(me, "€455.50 left this month.");
@@ -115,7 +115,7 @@ await run(170, async (db) => {
   await db.query(`
     insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on)
     select c.user_id, 'spending', -v.cents, v.label, c.id, d::date from generate_series($1::date - 76, $1::date, '1 day') d
-      join (values (6, 'Food', 5200, 'Tesco'), (1, 'Food', 380, 'Coffee'), (3, 'Food', 380, 'Coffee'), (4, 'Food', 420, 'Coffee'), (5, 'Fun', 1800, 'Cinema'), (1, 'Transport', 2050, 'Leap card'), (7, 'Home', 1150, 'Dealz')) v (dow, budget, cents, label)
+      join (values (6, 'Eating out & takeaways', 5200, 'Tesco'), (1, 'Eating out & takeaways', 380, 'Coffee'), (3, 'Eating out & takeaways', 380, 'Coffee'), (4, 'Eating out & takeaways', 420, 'Coffee'), (5, 'Entertainment', 1800, 'Cinema'), (1, 'Transport', 2050, 'Leap card'), (7, 'Home', 1150, 'Dealz')) v (dow, budget, cents, label)
         on extract(isodow from d) = v.dow join categories c on c.name = v.budget`, [today]);
   await db.query(`insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on) select user_id, 'spending', -1700, 'Fruit and veg', id, $1::date from categories where name = 'Groceries'`, [today]);
   await db.query(`insert into bills (user_id, name, icon, color, amount_cents, cadence, first_due) select user_id, v.name, v.icon, v.color, v.cents, 'monthly', $1::date + v.days from members,
@@ -145,17 +145,17 @@ await run(170, async (db) => {
 
   const dump = process.env.DUMP;
   const misfits = [];
-  for (const width of [320, 390, 768, 1024, 1280, 1920]) {
-    await me.setViewportSize({ width, height: 900 });
+  await Promise.all([[320, 390], [768, 1024], [1280, 1920]].map(async (widths) => { const at = await tab(me.context()); for (const width of widths) {
+    await at.setViewportSize({ width, height: 900 });
     for (const p of pages) {
-      await open(me, p);
-      const wide = await me.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .overflow-x-auto, .sr-only, .water-wave") && !el.matches(".sr-only") && el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 1).map((el) => `${el.tagName}.${el.className}`).slice(0, 3));
+      await open(at, p);
+      const wide = await at.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .overflow-x-auto, .sr-only, .water-wave") && !el.matches(".sr-only") && el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 1).map((el) => `${el.tagName}.${el.className}`).slice(0, 3));
       if (wide.length) misfits.push(`/${p} at ${width} runs off: ${wide}`);
       // Text pushed down to almost no width is still "there", but nobody can read it.
-      const squeezed = await me.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .sr-only, option") && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 3) && el.getClientRects().length && el.getBoundingClientRect().width < 30 && el.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(el).lineHeight)).map((el) => el.textContent.slice(0, 40)));
+      const squeezed = await at.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .sr-only, option") && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 3) && el.getClientRects().length && el.getBoundingClientRect().width < 30 && el.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(el).lineHeight)).map((el) => el.textContent.slice(0, 40)));
       if (squeezed.length) misfits.push(`/${p} at ${width} is squeezed: ${squeezed}`);
     }
-  }
+  } await at.close(); }));
   assert.deepEqual(misfits, []);
   step("nothing runs off the side or gets squeezed, from 320 to 1920 wide");
 
@@ -178,7 +178,7 @@ await run(170, async (db) => {
   const phone = await visitor(phoneSize);
   await phone.context().addCookies(await me.context().cookies());
   for (const p of pages) { await open(phone, p); await shot(phone, `phone-${file(p)}`, { fullPage: true }); }
-  await phone.goto(`${site}/bills`); await phone.getByRole("button", { name: "Add spending, salary or a transfer" }).click();
+  await phone.goto(`${site}/bills`); await phone.getByRole("button", { name: "Add spending, salary, a transfer or files" }).click();
   await phone.getByRole("dialog").waitFor(); await phone.keyboard.type("bus 2"); // the box is ready without another tap
   await shot(phone, "phone-add");
   await phone.getByRole("dialog").getByRole("button", { name: "Add spending" }).click(); await phone.getByRole("dialog").waitFor({ state: "detached" });

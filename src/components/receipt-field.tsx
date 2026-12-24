@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 const MAX_BYTES = 4 * 1024 * 1024, MAX_SIDE = 1600;
 
 /** Redraws a photo smaller. The copy has no location or other hidden details in it. */
-async function shrink(photo: File) {
+export async function shrink(photo: File) {
   const picture = await createImageBitmap(photo, { imageOrientation: "from-image" });
   const scale = Math.min(1, MAX_SIDE / Math.max(picture.width, picture.height));
   const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) });

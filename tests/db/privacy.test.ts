@@ -5,7 +5,7 @@ import { as, cleared, freshDatabase, joining, moneySeed, nowSeconds, type Sessio
 const owner = "00000000-0000-4000-8000-000000000001";
 const ana = "00000000-0000-4000-8000-000000000002";
 const ben = "00000000-0000-4000-8000-000000000003";
-const moneyTables = ["settings", "categories", "transactions", "bills", "goals", "debts", "budget_moves", "savings"];
+const moneyTables = ["settings", "categories", "transactions", "bills", "goals", "debts", "budget_moves", "savings", "uploads", "drafts"];
 const views = ["bank_balance", "linked_totals", "monthly_totals", "savings_totals", "owed_to_me"];
 let template: PGlite;
 let db: PGlite;
@@ -242,6 +242,90 @@ describe("accounts", () => {
       await expect(as(db, cleared(who), "insert into transactions (kind, delta_cents, label, savings_id, to_savings_id, occurred_on) select 'savings', 1, 'x', id, $1, '2026-12-22' from savings", [theirs])).rejects.toThrow(/foreign key/);
       expect((await as(db, cleared(who), "update savings set start_cents = 1 where id = $1", [theirs])).affectedRows ?? 0).toBe(0);
     }
+  });
+});
+
+describe("drafts", () => {
+  const run = <T = Record<string, unknown>>(sql: string, params?: unknown[], who = ana) => as<T>(db, cleared(who), sql, params);
+  const draftOf = (who: string) => `8${who.slice(1)}`;
+  const everything = async (who = ana) => (await run("select (select jsonb_agg(b) from bank_balance b) bank, (select jsonb_agg(m order by m::text) from monthly_totals m) months, (select jsonb_agg(s) from savings_totals s) savings, (select jsonb_agg(o) from owed_to_me o) owed", [], who)).rows;
+  const spent = async () => (await run("select c.name, m.total_cents::int n from monthly_totals m left join categories c on c.id = m.category_id where kind = 'spending' order by c.name")).rows;
+  const record = (rows: object[], { who = ana, draft = draftOf(who), budgets = [] as object[], bill = undefined as object | undefined } = {}) =>
+    run("select record_drafts($1, $2)", [JSON.stringify(budgets), JSON.stringify([{ draft, entry: { label: "Shop" }, rows, bill }])], who);
+  const shop = (id = "70000000-0000-4000-8000-000000000001") => ({ id, kind: "spending", delta_cents: -5200, label: "Shop", occurred_on: "2026-12-23" });
+
+  it("count nowhere until approved, and once however often that is pressed", async () => {
+    const before = await everything();
+    await run(`insert into drafts (source, ref, seen, entry) values ('statement', 'row-1', '{"cents": 99900}', '{"cents": 99900, "kind": "spending"}')`);
+    expect(await everything()).toEqual(before);
+    const tries = await Promise.allSettled([record([shop()]), record([shop("70000000-0000-4000-8000-000000000002")])]);
+    expect(tries.map((t) => t.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await run("select count(*)::int n from transactions where label = 'Shop'")).rows).toEqual([{ n: 1 }]);
+    await expect(run("insert into drafts (source, ref, seen, entry) values ('statement', 'row-1', '{}', '{}')")).rejects.toThrow(/duplicate key/);
+  });
+
+  it("save a payment, a new budget and what it lent together, or nothing at all", async () => {
+    const budget = "60000000-0000-4000-8000-000000000001", id = shop().id;
+    const lent = { id: "70000000-0000-4000-8000-000000000003", kind: "lent", delta_cents: -7500, label: "Power", shared_id: id, occurred_on: "2026-12-23" };
+    const power = { ...shop(), delta_cents: -2500, category_id: budget, total_cents: 10000, people: 4 };
+    const budgets = [{ id: budget, name: "Utilities", icon: "zap", color: "sage", position: 9 }];
+    await expect(record([power, { ...lent, delta_cents: 7500 }], { budgets })).rejects.toThrow(/sign_matches_kind/);
+    expect((await run("select 1 from categories where name = 'Utilities'")).rows).toEqual([]);
+    expect((await run("select status from drafts")).rows).toEqual([{ status: "pending" }]);
+    await record([power, lent], { budgets });
+    expect((await run("select owed_cents::int n from owed_to_me where label = 'Shop'")).rows).toEqual([{ n: 7500 }]);
+    expect((await run("select status, payment_id from drafts")).rows).toEqual([{ status: "added", payment_id: id }]);
+  });
+
+  it("add an unpaid bill without touching the balance", async () => {
+    const before = await everything();
+    await record([], { bill: { id: "50000000-0000-4000-8000-000000000001", name: "Boiler", icon: "zap", color: "sage", amount_cents: 9000, pays_all: false, cadence: "once", first_due: "2027-01-15" } });
+    expect(await everything()).toEqual(before);
+    expect((await run("select name, cadence from bills order by name")).rows).toEqual([{ name: "Boiler", cadence: "once" }, { name: "Phone", cadence: "monthly" }]);
+  });
+
+  it("link to a payment without changing its amount, day or kind", async () => {
+    const coffee = async () => (await run<{ id: string }>("select id, kind, delta_cents::int, label, occurred_on::text, receipt_path, items, parts, category_id from transactions where label = 'Coffee'")).rows[0];
+    const was = await coffee(), before = await everything();
+    await run("select link_draft($1, $2, $3, $4, null)", [draftOf(ana), was.id, `${ana}/a.jpg`, '[{"name":"Flat white","cents":450}]']);
+    expect(await coffee()).toEqual({ ...was, receipt_path: `${ana}/a.jpg`, items: [{ name: "Flat white", cents: 450 }] });
+    expect(await everything()).toEqual(before);
+    await expect(run("select link_draft($1, $2, null, null, null)", [draftOf(ana), was.id])).rejects.toThrow(/already decided/);
+  });
+
+  it("cannot be read, approved, linked or attached by anyone else, the owner included", async () => {
+    const theirs = (await db.query<{ id: string }>(`select id from transactions where user_id = '${ben}' and label = 'Coffee'`)).rows[0].id;
+    for (const who of [ana, owner]) {
+      await expect(record([shop()], { who, draft: draftOf(ben) })).rejects.toThrow(/already decided/);
+      await expect(run("select link_draft($1, $2, null, null, null)", [draftOf(ben), theirs], who)).rejects.toThrow(/already decided/);
+      await expect(run("select link_draft($1, $2, null, null, null)", [draftOf(who), theirs], who)).rejects.toThrow(/foreign key/);
+      await expect(run(`insert into drafts (source, seen, entry, upload_id) select 'photo', '{}', '{}', $1`, [(await db.query<{ id: string }>(`select id from uploads where user_id = '${ben}'`)).rows[0].id], who)).rejects.toThrow(/foreign key/);
+      await expect(run(`insert into uploads (name, hash, path) values ('x', repeat('b', 64), '${ben}/a.jpg')`, [], who)).rejects.toThrow(/check/);
+    }
+    await expect(as(db, { sub: ana, aal: "aal1" }, "select record_drafts('[]', $1)", [JSON.stringify([{ draft: draftOf(ana), entry: {}, rows: [] }])])).rejects.toThrow(/already decided/);
+    await expect(as(db, null, "select record_drafts('[]', '[]')")).rejects.toThrow(/permission denied/);
+    await expect(as(db, null, "select link_draft(null, null, null, null, null)")).rejects.toThrow(/permission denied/);
+  });
+
+  it("count a split payment in each budget, and take a refund off its own", async () => {
+    const ids = Object.fromEntries((await run<{ name: string; id: string }>("select name, id from categories")).rows.map((c) => [c.name, c.id]));
+    const pieces = (a: number, b: number) => JSON.stringify([{ category_id: ids.Food, cents: a }, { category_id: ids.Fun, cents: b }]);
+    const save = (parts: string) => run("select save_spending(null, 'Tesco', 5200, null, '2026-12-23', pieces => $1)", [parts]);
+    for (const wrong of [pieces(4000, 1100), pieces(5300, -100), "[]", "{}", JSON.stringify([{ category_id: ids.Food, cents: 5200 }])]) await expect(save(wrong)).rejects.toThrow(/parts_add_up|array/);
+    await save(pieces(4000, 1200));
+    expect(await spent()).toEqual([{ name: "Food", n: -4450 }, { name: "Fun", n: -1200 }, { name: null, n: -2500 }]);
+    await run("insert into transactions (kind, delta_cents, label, category_id, occurred_on) values ('refund', 1000, 'Tesco', $1, '2026-12-23')", [ids.Food]);
+    expect((await spent())[0]).toEqual({ name: "Food", n: -3450 });
+    expect((await run("select 1 from monthly_totals where kind in ('income', 'refund')")).rows).toEqual([]);
+    expect((await run("select label from transactions where filed_under ilike $1", [`%${ids.Fun}%`])).rows).toEqual([{ label: "Tesco" }]);
+    // A deleted budget leaves its part counted, without a budget.
+    await run("delete from categories where name = 'Fun'");
+    expect(await spent()).toEqual([{ name: "Food", n: -3450 }, { name: null, n: -3700 }]);
+  });
+
+  it("accept a share typed by hand, with no number of people", async () => {
+    await run("select save_spending(null, 'Power', 3000, null, '2026-12-23', 10000, null, true)");
+    expect((await run("select people, total_cents::int, owed_cents::int from owed_to_me where label = 'Power'")).rows).toEqual([{ people: null, total_cents: 10000, owed_cents: 7000 }]);
   });
 });
 

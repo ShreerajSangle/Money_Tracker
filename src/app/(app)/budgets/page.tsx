@@ -15,7 +15,7 @@ import { addDays, addMonths, daysBetween, monthStart } from "@/lib/money/dates";
 import { amountText, monthName, percent, plural, shortDay } from "@/lib/money/format";
 import { subscriptionCost } from "@/lib/money/habits";
 import { loadMoney, type Period } from "@/lib/money/load";
-import { pace } from "@/lib/money/plan";
+import { pace, type Cadence } from "@/lib/money/plan";
 
 export const metadata = { title: "Budgets" };
 
@@ -67,11 +67,13 @@ export default async function Page({ searchParams }: PageProps<"/budgets">) {
     );
   }
 
+  // A budget without a limit is listed below, but has nothing to be on track with.
+  const limited = budgets.filter((b) => !b.noLimit);
   // Money in no budget doesn't count against any, so it is left out here.
-  const limitCents = budgets.reduce((n, b) => n + b.limitCents, 0), spentCents = budgets.reduce((n, b) => n + b.spentCents, 0), leftCents = limitCents - spentCents;
+  const limitCents = limited.reduce((n, b) => n + b.limitCents, 0), spentCents = limited.reduce((n, b) => n + b.spentCents, 0), leftCents = limitCents - spentCents;
   const start = yearly ? m.year : m.month, end = addMonths(start, yearly ? 12 : 1), last = addDays(end, -1);
   const p = pace({ limitCents, spentCents, start, end, today, openedOn: m.openedOn });
-  const mine = new Set(budgets.map((b) => b.id));
+  const mine = new Set(limited.map((b) => b.id));
   // A month is drawn by the day. A year is drawn by the month, with today added.
   const axis = yearly ? [...new Set([start, ...Array.from({ length: 12 }, (_, i) => addDays(addMonths(start, i + 1), -1)), today])].sort() : Array.from({ length: p.days }, (_, i) => addDays(start, i));
   const spentBy = (day: string) => (yearly
@@ -85,7 +87,7 @@ export default async function Page({ searchParams }: PageProps<"/budgets">) {
   const usualCents = budgets.reduce((n, b) => n + b.usualCents, 0);
 
   // What a month asks for, next to pay that really arrived.
-  const aMonth = (list: { cents: number; cadence: "weekly" | "monthly" | "yearly" }[]) => subscriptionCost(list).monthCents;
+  const aMonth = (list: { cents: number; cadence: Cadence }[]) => subscriptionCost(list).monthCents;
   const { received } = m, pay = received.cents;
   const bills = aMonth(m.bills.map((b) => ({ cents: b.shareCents, cadence: b.cadence }))), debts = aMonth(m.debts), goals = aMonth(m.goals.filter((g) => g.savedCents < g.targetCents).map((g) => ({ cents: g.weeklyCents, cadence: "weekly" as const })));
   const limits = m.budgets.reduce((n, b) => n + (b.period === "yearly" ? Math.round(b.usualCents / 12) : b.usualCents), 0);
@@ -130,11 +132,11 @@ export default async function Page({ searchParams }: PageProps<"/budgets">) {
               <li key={b.id} className="border-b border-line py-3">
                 <div className="mb-2 flex items-center gap-2">
                   <ItemIcon icon={b.icon} color={b.color} />
-                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{b.name}</p><p className={`small ${b.spentCents > b.limitCents ? "font-semibold text-alert" : "text-soft"}`}>{b.spentCents > b.limitCents ? `${money(b.spentCents - b.limitCents)} over` : `${money(b.limitCents - b.spentCents)} left`}{b.limitCents !== b.usualCents && `, with ${money(Math.abs(b.limitCents - b.usualCents))} moved ${b.limitCents > b.usualCents ? "in" : "out"}`}</p></div>
+                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{b.name}</p><p className={`small ${!b.noLimit && b.spentCents > b.limitCents ? "font-semibold text-alert" : "text-soft"}`}>{b.noLimit ? `${money(b.spentCents)} spent, no limit set` : b.spentCents > b.limitCents ? `${money(b.spentCents - b.limitCents)} over` : `${money(b.limitCents - b.spentCents)} left`}{b.limitCents !== b.usualCents && `, with ${money(Math.abs(b.limitCents - b.usualCents))} moved ${b.limitCents > b.usualCents ? "in" : "out"}`}</p></div>
                   <EditSheet title="Edit budget" name={b.name} remove={{ table: "categories", id: b.id, ask: `Delete the ${b.name} budget? Its payments stay, without a budget.` }}><BudgetForm budget={b} period={b.period} /></EditSheet>
                 </div>
                 <div className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1"><Bar value={b.spentCents} of={b.limitCents} color={`var(--${b.color})`} label={b.name} /></div>
+                  <div className="min-w-0 flex-1">{!b.noLimit && <Bar value={b.spentCents} of={b.limitCents} color={`var(--${b.color})`} label={b.name} />}</div>
                   <Stepper table="categories" id={b.id} name={b.name} cents={b.usualCents} per={per} step={yearly ? 5000 : 1000} />
                 </div>
               </li>

@@ -10,9 +10,13 @@ import { AccountSelect, AddPay, Amount, EditSheet, RemoveMovement } from "@/comp
 import { PageHead } from "@/components/page-head";
 import { Water } from "@/components/water";
 import { addDays, addMonths } from "@/lib/money/dates";
-import { amountText, monthName, monthYear, percent, plural, weekdayName } from "@/lib/money/format";
+import { amountText, monthName, monthYear, percent, plural, shortDay, weekdayName, type MoneyText } from "@/lib/money/format";
 import { byWeekday, nextToUsual, places, SMALL_CENTS, smallOnes, subscriptionCost, weekSentence, WEEKS_NEEDED } from "@/lib/money/habits";
+import { linesOf, spansFor, whatChanged, type Line } from "@/lib/money/insights";
 import { allRows, loadMoney, movementColumns, type Movement, type MonthRow } from "@/lib/money/load";
+import { PaymentWarnings } from "@/components/review";
+import { checkPayment } from "@/lib/smart/checks";
+import { knownFor, toReview } from "@/lib/smart/review";
 
 export const metadata = { title: "Reports" };
 // On a phone, pressing a month shows its bills and spending in the card below.
@@ -23,7 +27,8 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
   const { money, moneyRound } = m;
   const rows = await allRows<MonthRow>((a, b) => m.db.from("monthly_totals").select("month, kind, category_id, total_cents").order("month").order("kind").order("category_id").range(a, b));
   const thisMonth = m.month;
-  const sum = (month: string, kind: string) => Math.abs(rows.filter((r) => r.month === month && r.kind === kind).reduce((n, r) => n + r.total_cents, 0));
+  // Refunds can outweigh a month’s spending, so the sign is kept.
+  const sum = (month: string, kind: string) => (kind === "income" ? 1 : -1) * rows.filter((r) => r.month === month && r.kind === kind).reduce((n, r) => n + r.total_cents, 0);
   const months: { month: string; inCents: number; billCents: number; spentCents: number; debtCents: number; keptCents: number }[] = [];
   for (let month = `${m.openedOn.slice(0, 7)}-01`; month <= thisMonth; month = addMonths(month, 1)) {
     const inCents = sum(month, "income"), billCents = sum(month, "bill"), spentCents = sum(month, "spending");
@@ -35,6 +40,13 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
   if (arrived.error) throw new Error("Could not load your pay");
   const pays = (arrived.data as Movement[]).filter((t) => t.kind === "income" && t.delta_cents > 0), moves = (arrived.data as Movement[]).filter((t) => t.kind === "savings");
   const savings = m.savings.map(({ id, name }) => ({ id, name }));
+  // This month and the one before, payment by payment, so every figure can be opened and checked.
+  const span = spansFor(main.month, m.today), [spent, waiting, known] = await Promise.all([
+    allRows<Movement>((a, b) => m.db.from("transactions").select(movementColumns).in("kind", ["spending", "refund", "bill"]).gte("occurred_on", span.before.from).lte("occurred_on", span.now.to).order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)),
+    toReview(m), knownFor(m, main.month),
+  ]);
+  const lines = linesOf(spent, new Set(m.budgets.map((b) => b.id))), mine = lines.filter((l) => l.day >= span.now.from);
+  const comparable = m.openedOn <= span.before.from && lines.some((l) => l.day <= span.before.to), changes = comparable ? whatChanged(lines, span.now, span.before).slice(0, 5) : [];
   // Transfers sit beside the report, never inside it.
   const setAside = -moves.reduce((n, t) => n + t.bank_cents, 0);
   const name = (x: { month: string }) => monthName(x.month);
@@ -42,16 +54,17 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
   const best = full.length > 1 && full.every((x) => x.keptCents <= main.keptCents) && !going;
   const lately = months.slice(0, 6).reverse();
   const most = Math.max(1, ...lately.flatMap((x) => [x.inCents, x.billCents + x.spentCents]));
-  const byCategory = m.budgets.map((b) => ({ name: b.name, cents: Math.abs(rows.filter((r) => r.month === main.month && r.kind === "spending" && r.category_id === b.id).reduce((n, r) => n + r.total_cents, 0)), color: `var(--${b.color})` }));
+  const byCategory = m.budgets.map((b) => ({ name: b.name, cents: -rows.filter((r) => r.month === main.month && r.kind === "spending" && r.category_id === b.id).reduce((n, r) => n + r.total_cents, 0), color: `var(--${b.color})` }));
   const unfiled = main.spentCents - byCategory.reduce((n, c) => n + c.cents, 0);
   const went = [{ name: "Bills", cents: main.billCents, color: "var(--ink)" }, ...byCategory, { name: "No budget", cents: unfiled, color: "var(--ink-soft)" }].filter((p) => p.cents > 0).sort((a, b) => b.cents - a.cents);
 
+  const groupName = (id: string | null) => (id === "bills" ? "Bills" : m.budgets.find((b) => b.id === id)?.name ?? "Spending with no budget");
   const nameOf = (id: string | null) => m.budgets.find((b) => b.id === id)?.name.toLowerCase() ?? "things with no budget";
   const usual = nextToUsual(m.spends, m.weeks, m.today, m.weekday), sentence = weekSentence(usual, nameOf, money);
   const learning = `After ${plural(WEEKS_NEEDED - m.weeks.length, "more full week")} of records, this fills in by itself.`;
   const days = byWeekday(m.spends, m.weeks), topDay = days?.reduce((a, b) => (b.cents > a.cents ? b : a));
   const dayName = (n: number) => weekdayName(addDays("2026-01-05", n - 1)); // a Monday
-  const month4 = m.spends.filter((s) => s.day > addDays(m.today, -28));
+  const month4 = m.payments.filter((s) => s.day > addDays(m.today, -28));
   const often = places(month4).slice(0, 6), small = smallOnes(month4);
   const cost = subscriptionCost(m.bills.map((b) => ({ cents: b.shareCents, cadence: b.cadence })));
   const inGoals = m.goals.reduce((n, g) => n + g.savedCents, 0), owe = m.debts.reduce((n, d) => n + d.owedCents, 0), inSavings = m.savings.reduce((n, s) => n + s.balanceCents, 0), owedToMe = m.owed.reduce((n, o) => n + o.owed_cents, 0), own = m.balanceCents + inGoals + inSavings + owedToMe - owe;
@@ -64,7 +77,7 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
         facts={[<><b>{money(main.inCents)}</b> came in</>, <><b>{money(main.spentCents)}</b> spent</>, <><b>{money(main.billCents)}</b> of bills</>]}
         action={(
           <div className="flex flex-wrap gap-2">
-            <Sheet title="Salary received" trigger={<><Plus aria-hidden size={18} />Salary received</>}><AddPay savings={savings} today={m.today} since={m.openedOn} /></Sheet>
+            <Sheet title="Salary received" trigger={<><Plus aria-hidden size={18} />Salary received</>}><AddPay savings={savings} today={m.today} since={m.openedOn} choices={m.budgets} /></Sheet>
             <a href="/reports/download" className="button button-quiet"><Download aria-hidden size={18} />Download</a>
           </div>
         )}
@@ -84,7 +97,7 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
               {pays.length ? (
                 <ul className="mt-4 divide-y divide-line">
                   {pays.map((t) => (
-                    <li key={t.id} className="flex items-center gap-1 py-1">
+                    <li key={t.id} className="flex flex-wrap items-center gap-1 py-1">
                       <div className="min-w-0 flex-1"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{dayLabel(t.occurred_on, m.today)}{savings.length > 0 && `, into ${m.accountName(t.to_savings_id).replace(/^Main/, "main")}`}</p></div>
                       <span className="mr-1 font-semibold">{money(t.delta_cents)}</span>
                       <EditSheet title="Edit this payment" name={`${t.label} on ${dayLabel(t.occurred_on, m.today)}`}>
@@ -95,6 +108,7 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
                         </ActionForm>
                       </EditSheet>
                       <RemoveMovement id={t.id} label={`Delete ${t.label} on ${dayLabel(t.occurred_on, m.today)}`} ask={`Delete ${money(t.delta_cents)} from ${dayLabel(t.occurred_on, m.today)}? It comes off your ${m.accountName(t.to_savings_id).replace(/^Main/, "main")}.`} />
+                      <div className="grid w-full gap-2 empty:hidden"><PaymentWarnings id={t.id} name={t.label} warnings={checkPayment(t, known)} /></div>
                     </li>
                   ))}
                 </ul>
@@ -107,13 +121,34 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
                 <div className="flex justify-between gap-3"><dt>Everyday spending</dt><dd className="font-semibold">{money(main.spentCents)}</dd></div>
                 <div className="flex justify-between gap-3"><dt>Bills</dt><dd className="font-semibold">{money(main.billCents)}</dd></div>
               </dl>
+              {mine.length > 0 && <Payments title={`See all ${plural(new Set(mine.map((l) => l.id)).size, "payment")}`} lines={mine} money={money} />}
             </section>
             <section aria-label="Difference">
               <h3 className="mb-3 font-medium text-soft">{main.keptCents >= 0 ? "Left over" : "Spent beyond your pay"}</h3>
               <DotNumber value={money(Math.abs(main.keptCents))} className="h-9" />
               {setAside !== 0 && <p className="mt-4 text-soft">You also moved {money(Math.abs(setAside))} {setAside > 0 ? "into savings" : "out of savings"}. That’s a transfer, so it isn’t counted here.</p>}
+              {owedToMe > 0 && <p className="mt-4 text-soft">You’re still owed {money(owedToMe)} for shared costs: {m.owed.map((o) => `${o.label} ${money(o.owed_cents)}`).join(", ")}. It isn’t counted as spending or income.</p>}
+              {waiting > 0 && <p className="mt-4 text-soft"><Link href="/spending#review" className="font-medium text-ink underline underline-offset-4">{plural(waiting, "entry", "entries")} to review</Link> {waiting === 1 ? "isn’t" : "aren’t"} counted here yet.</p>}
             </section>
           </div>
+          <section aria-labelledby="changed" className="mt-8">
+            <h3 id="changed" className="font-medium text-soft">What changed</h3>
+            {comparable ? (
+              <>
+                <p className="small mt-1 text-soft">{shortDay(span.now.from)} to {shortDay(span.now.to)}, next to {shortDay(span.before.from)} to {shortDay(span.before.to)}.</p>
+                {changes.length ? (
+                  <ul className="mt-2 grid grid-cols-1 gap-x-10 lg:grid-cols-2">
+                    {changes.map((c) => (
+                      <li key={c.group ?? "none"} className="min-w-0 border-b border-line py-2">
+                        <p className="font-medium">{groupName(c.group)} {c.group === "bills" ? "were" : "was"} {money(Math.abs(c.gapCents))} {c.gapCents > 0 ? "higher" : "lower"}: {money(c.nowCents)}, from {money(c.beforeCents)}.</p>
+                        <Payments title={`See the payments for ${groupName(c.group).toLowerCase()}`} lines={c.now} before={c.before} money={money} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="mt-2">Everything is within {money(100)} of the month before.</p>}
+              </>
+            ) : <p className="mt-2 max-w-[60ch]">{m.openedOn > span.before.from ? `Your records start on ${shortDay(m.openedOn)}, so there’s no full month before this one to compare with yet.` : `Nothing was spent in ${monthName(span.before.from)} by then, so there’s nothing to compare with.`}</p>}
+          </section>
           {moves.length > 0 && (
             <section aria-label="Moved between accounts" className="mt-8">
               <h3 className="font-medium text-soft">Moved between accounts</h3>
@@ -208,5 +243,18 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
         </Card>
       </div>
     </>
+  );
+}
+
+/** The payments behind a figure. They add up to it exactly. */
+function Payments({ title, lines, before, money }: { title: string; lines: Line[]; before?: Line[]; money: MoneyText }) {
+  const list = (rows: Line[]) => (rows.length ? (
+    <ul className="grid grid-cols-1 gap-1">{rows.map((l, i) => <li key={i} className="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-3"><span className="text-soft">{shortDay(l.day)}</span><span className="truncate">{l.label}</span><span>{money(l.cents)}</span></li>)}</ul>
+  ) : <p className="text-soft">Nothing.</p>);
+  return (
+    <details className="small mt-1">
+      <summary className="min-h-11 cursor-pointer content-center text-soft">{title}</summary>
+      <div className="grid max-h-80 gap-4 overflow-y-auto pb-3">{before ? <><div><p className="mb-1 font-medium">This time</p>{list(lines)}</div><div><p className="mb-1 font-medium">Before</p>{list(before)}</div></> : list(lines)}</div>
+    </details>
   );
 }

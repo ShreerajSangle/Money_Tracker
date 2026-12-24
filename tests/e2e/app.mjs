@@ -8,14 +8,21 @@ import { chromium } from "playwright-core";
 import { startFakeSupabase, totp } from "./fake-supabase.mjs";
 
 // Each walkthrough has its own port, so they can run side by side.
-const app = Number(process.env.E2E_PORT ?? 3177), api = app + 51200, shots = process.env.SHOTS;
+const app = Number(process.env.E2E_PORT ?? 3177), api = app + 20000, groq = app + 30000, shots = process.env.SHOTS;
+export const groqPort = groq;
 export const site = `http://localhost:${app}`;
-const env = { ...process.env, SUPABASE_URL: `http://127.0.0.1:${api}`, SUPABASE_PUBLISHABLE_KEY: "test-publishable", SUPABASE_SECRET_KEY: "test-secret", SITE_URL: site };
+const env = { ...process.env, SUPABASE_URL: `http://127.0.0.1:${api}`, SUPABASE_PUBLISHABLE_KEY: "test-publishable", SUPABASE_SECRET_KEY: "test-secret", SITE_URL: site,
+  // Always the pretend one, so a real key in .env.local is never used here.
+  GROQ_API_KEY: "test-groq-key", DEFAULT_MODELS: "", GROQ_BASE_URL: `http://127.0.0.1:${groq}/v1` };
 let browser;
 const problems = [];
 
 export const visitor = async (options = {}) => {
-  const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 }, reducedMotion: "reduce", ...options })).newPage();
+  return tab(await browser.newContext({ viewport: { width: 1360, height: 900 }, reducedMotion: "reduce", ...options }));
+};
+/** Another page for someone already signed in, so slow checks can run side by side. */
+export const tab = async (context) => {
+  const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("console", (m) => { if (m.type() === "error" && !/status of 4\d\d/.test(m.text())) problems.push(m.text()); });
   page.on("pageerror", (e) => problems.push(String(e)));
@@ -75,6 +82,7 @@ export async function run(seconds, checks, people) {
     step("no browser errors or blocked scripts");
   } catch (e) {
     failed = true;
+    for (const [i, page] of browser.contexts().flatMap((c) => c.pages()).entries()) await shot(page, `failed-${i}`, { fullPage: true });
     console.error("FAILED", e, "\nserver log:\n", log.slice(-3000), "\nbrowser problems:\n", problems.slice(0, 8));
   } finally {
     await browser.close(); next.kill(); await fake.close();

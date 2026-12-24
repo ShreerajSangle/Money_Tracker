@@ -1,8 +1,9 @@
 "use client";
 
 import { createContext, startTransition, useActionState, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import type { MoneyState } from "@/app/actions/money";
+import type { MoneyState } from "@/lib/money/record";
 
 const CloseSheet = createContext<(() => void) | null>(null);
 const show = (el: HTMLDialogElement | null) => {
@@ -19,14 +20,15 @@ export function Sheet({ title, trigger, className = "button", label, children }:
   return (
     <>
       <button type="button" className={className} aria-label={label} onClick={() => setOpen(true)}>{trigger}</button>
-      {open && (
+      {/* In the body, or it would take the light lettering of a dark card it opens from. */}
+      {open && createPortal(
         <dialog ref={dialog} className="sheet text-left" aria-label={title} onClose={() => setOpen(false)} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
           <div className="mb-5 flex items-center justify-between gap-4">
             <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
             <button type="button" className="icon-button -mr-2" aria-label="Close" onClick={() => dialog.current?.close()}><X aria-hidden size={20} /></button>
           </div>
           <CloseSheet value={() => dialog.current?.close()}>{children}</CloseSheet>
-        </dialog>
+        </dialog>, document.body,
       )}
     </>
   );

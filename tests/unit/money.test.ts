@@ -4,7 +4,7 @@ import { DotNumber } from "@/components/dot-number";
 import { toCsv } from "@/lib/money/csv";
 import { currencyCodes, moneyIn } from "@/lib/money/format";
 import { parseAmount, parseBalance, parseQuickAdd } from "@/lib/money/parse";
-import { afterSavings, duesBefore, forecast, goalStillToFund, heldFor, history, nextDue, pace, payOff, paydaysToGoal, safeToSpend, shareOf, transferOf, type Repeating } from "@/lib/money/plan";
+import { afterSavings, duesBefore, forecast, goalStillToFund, heldFor, history, nextDue, pace, payOff, paydaysToGoal, safeToSpend, scaleParts, shareOf, transferOf, type Repeating } from "@/lib/money/plan";
 
 const FRI: PaySchedule = { cadence: "weekly", anchor: "2026-01-09" };
 const bill = (over: Partial<Repeating> = {}): Repeating => ({ id: "b", name: "Internet", cents: 4000, cadence: "monthly", firstDue: "2026-12-28", lastDue: null, ...over });
@@ -225,11 +225,25 @@ describe("typing", () => {
     expect([euro(4500), euro(450), euro(-124150), euroRound(58950), euroRound(-150)]).toEqual(["€45", "€4.50", "−€1,241.50", "€589", "−€2"]);
   });
   it("writes a spreadsheet file that can’t run formulas", () => {
-    const row = { id: "1", kind: "spending" as const, delta_cents: -450, label: '=HYPERLINK("x")', category_id: "f", occurred_on: "2026-12-24", bill_id: null, goal_id: null, debt_id: null, due_on: null, payday_on: null, savings_id: null, to_savings_id: null, bank_cents: -450, shared_id: null, total_cents: 1800, people: 4, receipt_path: null };
+    const row = { id: "1", kind: "spending" as const, delta_cents: -450, label: '=HYPERLINK("x")', category_id: "f", occurred_on: "2026-12-24", bill_id: null, goal_id: null, debt_id: null, due_on: null, payday_on: null, savings_id: null, to_savings_id: null, bank_cents: -450, shared_id: null, total_cents: 1800, people: 4, receipt_path: null, parts: null, items: null, dismissed: [] };
     const account = (id: string | null) => id ?? "Main account";
     const [head, first, second] = toCsv([row, { ...row, kind: "savings", label: "x", category_id: null, delta_cents: 30000, savings_id: "Backup", to_savings_id: "Trips", bank_cents: 0, total_cents: null, people: null }], () => "Food", account, "GBP").split("\r\n");
     expect(head).toContain("Amount in GBP,From account,To account");
     expect(first).toContain(`"'=HYPERLINK(""x"")",spending,"Food",-4.50,"Main account",,18.00,4`);
     expect(second).toContain(`300.00,"Backup","Trips"`);
+    expect(toCsv([{ ...row, label: "Shop", category_id: null, parts: [{ category_id: "f", cents: 300 }, { category_id: null, cents: 150 }] }], (id) => (id ? "Food" : ""), account, "GBP")).toContain(`"Food 3.00, No budget 1.50"`);
+  });
+});
+
+describe("splits and one-off bills", () => {
+  it("scales a split to a share without losing a cent", () => {
+    for (const to of [1, 7, 333, 5199]) expect(scaleParts([{ category_id: "a", cents: 4000 }, { category_id: "b", cents: 1200 }, { category_id: null, cents: 1 }], to).reduce((n, p) => n + p.cents, 0)).toBe(to);
+  });
+  it("expects a bill that comes once only once", () => {
+    const once = bill({ cadence: "once" });
+    expect([nextDue(once), duesBefore(once, "2027-12-31")]).toEqual(["2026-12-28", ["2026-12-28"]]);
+    const settled = bill({ cadence: "once", lastDue: "2026-12-28" });
+    expect(duesBefore(settled, "2027-12-31")).toEqual([]);
+    expect(heldFor(settled, "2027-01-02", FRI)).toBe(0);
   });
 });

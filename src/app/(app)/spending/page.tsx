@@ -1,6 +1,6 @@
-import { ChartColumn, ChartPie, Gauge, HandCoins, Paperclip, Plus, ReceiptText, Search, Undo2 } from "lucide-react";
+import { ChartColumn, ChartPie, FileUp, Gauge, HandCoins, Paperclip, Plus, ReceiptText, Search, Undo2 } from "lucide-react";
 import Link from "next/link";
-import { editSpending, recordRepayment, removeReceipt } from "@/app/actions/money";
+import { editRefund, editSpending, recordRepayment, removeReceipt } from "@/app/actions/money";
 import { ActionForm, Sheet } from "@/components/action-form";
 import { Badge, Card, Empty } from "@/components/card";
 import { Bars, Compare, dayLabel, Split } from "@/components/charts";
@@ -8,12 +8,20 @@ import { DotNumber } from "@/components/dot-number";
 import { Field } from "@/components/forms";
 import { ItemIcon } from "@/components/icons";
 import { Amount, CategorySelect, EditSheet, QuickAdd, RemoveMovement, Select, SharedAmount } from "@/components/money-fields";
+import { budgetOptions } from "@/components/options";
 import { PageHead } from "@/components/page-head";
 import { ReceiptField } from "@/components/receipt-field";
+import { AddFiles } from "@/components/add-files";
+import { BudgetSuggestion, PaymentWarnings, ReviewCard } from "@/components/review";
 import { addDays, addMonths, daysBetween } from "@/lib/money/dates";
 import { amountText, longDay, monthName, plural, shortDay, weekdayName } from "@/lib/money/format";
 import { nextToUsual, WEEKS_NEEDED } from "@/lib/money/habits";
 import { loadMoney, movementColumns, type Movement } from "@/lib/money/load";
+import { scaleParts } from "@/lib/money/plan";
+import { checkPayment } from "@/lib/smart/checks";
+import { categoryName } from "@/lib/smart/entry";
+import { knownFor, loadReview } from "@/lib/smart/review";
+import { canAsk } from "@/lib/smart/suggest";
 
 export const metadata = { title: "Spending" };
 const PER_PAGE = 25;
@@ -26,16 +34,20 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
   const budget = budgets.find((b) => b.id === query.budget);
   const page = Math.max(1, Math.floor(Number(query.page)) || 1);
 
-  let list = m.db.from("transactions").select(movementColumns).eq("kind", "spending");
+  let list = m.db.from("transactions").select(movementColumns).in("kind", ["spending", "refund"]);
   if (q) list = list.ilike("label", `%${q.replace(/[\\%_]/g, "\\$&")}%`);
-  if (budget) list = list.eq("category_id", budget.id);
+  if (budget) list = list.ilike("filed_under", `%${budget.id}%`);
   if (monthly) list = list.gte("occurred_on", m.month);
   // One extra row says whether there is another page.
   const { data, error } = await list.order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).range((page - 1) * PER_PAGE, page * PER_PAGE);
   if (error) throw new Error("Could not load your payments");
-  const payments = (data as Movement[]).slice(0, PER_PAGE), more = data.length > PER_PAGE;
+  // What looks wrong among the last ten weeks of payments and pay, so it can be shown on its own.
+  const [review, recently] = await Promise.all([loadReview(m), knownFor(m)]);
+  const flagged = m.recent.filter((t) => checkPayment(t, recently).length > 0), look = query.look === "1" && flagged.length > 0;
+  const payments = look ? flagged : (data as Movement[]).slice(0, PER_PAGE), more = !look && data.length > PER_PAGE;
+  const known = await knownFor(m, payments.at(-1)?.occurred_on ?? null);
   // Whether each shared payment on this page was paid in full by this person.
-  const sharedIds = payments.filter((t) => t.people).map((t) => t.id);
+  const sharedIds = payments.filter((t) => t.total_cents !== null).map((t) => t.id);
   const lent = sharedIds.length ? await m.db.from("transactions").select("shared_id").eq("kind", "lent").in("shared_id", sharedIds) : null;
   if (lent?.error) throw new Error("Could not load your payments");
   const paidAll = new Set(lent?.data?.map((l) => l.shared_id));
@@ -71,7 +83,10 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
         )}
       />
       <div className="grid gap-5 lg:grid-cols-4">
-        <Card title="Add spending" icon={Plus} tone="umber"><QuickAdd choices={choices} today={today} since={m.openedOn} lastPeople={m.lastPeople} /></Card>
+        <ReviewCard m={m} review={review} />
+        <Card title="Add spending" icon={Plus} tone="umber"><QuickAdd choices={choices} today={today} since={m.openedOn} lastPeople={m.lastPeople} />
+          <div className="mt-3"><Sheet title="Add photos or a statement" label="Add photos or a statement" className="button button-quiet w-full" trigger={<><FileUp aria-hidden size={18} />Photos, statement</>}><AddFiles smart={canAsk(m)} /></Sheet></div>
+        </Card>
         <Card title="Day by day" icon={ChartColumn} tone="burgundy" className="lg:col-span-2" badge={<Badge>{plural(days.filter((d) => d.cents === 0).length, "day")} at {money(0)}</Badge>}>
           <div className="mb-6 flex flex-wrap items-end gap-x-4 gap-y-2">
             <DotNumber value={moneyRound(biggest.cents)} className="h-11" />
@@ -113,7 +128,7 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
             </ul>
           </Card>
         )}
-        <Card title={monthly ? `${monthName(today)}’s payments` : "All payments"} icon={ReceiptText} className="lg:col-span-3">
+        <Card title={monthly ? `${monthName(today)}’s payments` : "All payments"} icon={ReceiptText} className="lg:col-span-3" badge={flagged.length > 0 && <Link href={look ? "/spending" : "/spending?look=1"} scroll={false} className="chip small" aria-current={look}>{look ? "Show all" : `Check ${flagged.length}`}</Link>}>
           <form action="/spending" className="mb-4 grid grid-cols-[1fr_auto] gap-2 sm:grid-cols-[1fr_12rem_auto]">
             {monthly && <input type="hidden" name="view" value="month" />}
             <input type="search" name="q" defaultValue={q} maxLength={60} aria-label="Search payments by name" placeholder="Search by name" className="field" />
@@ -129,27 +144,53 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
           ) : (
             <ul className="divide-y divide-line">
               {payments.map((t) => {
-                const b = budgets.find((x) => x.id === t.category_id);
+                const b = budgets.find((x) => x.id === t.category_id), warnings = checkPayment(t, known), idea = review.typed.get(t.id);
+                if (t.kind === "income") return (
+                  <li key={t.id} className="grid gap-2 py-2">
+                    <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3"><ItemIcon icon="circle" /><div className="min-w-0"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{dayLabel(t.occurred_on, today)}, money in</p></div><p className="font-semibold">+{money(t.delta_cents)}</p></div>
+                    <PaymentWarnings id={t.id} name={t.label} warnings={warnings} />
+                  </li>
+                );
+                const editor = t.kind === "refund" ? (
+                  <ActionForm action={editRefund} hidden={{ id: t.id }} submit="Save">
+                    <Field label="Name" name="label" defaultValue={t.label} maxLength={120} required />
+                    <Amount label="Amount" name="amount" defaultValue={amountText(t.delta_cents)} required />
+                    <Select label="Budget it comes off" name="category" defaultValue={t.category_id ?? ""} options={budgetOptions(choices)} />
+                    <Field label="Day" name="day" type="date" defaultValue={t.occurred_on} min={m.openedOn} max={today} required />
+                  </ActionForm>
+                ) : (
+                  <ActionForm action={editSpending} hidden={{ id: t.id }} submit="Save">
+                    <Field label="Name" name="label" defaultValue={t.label} maxLength={120} required />
+                    <SharedAmount kind="spending" defaultValue={amountText(t.total_cents ?? -t.delta_cents)} now={t.total_cents !== null ? { people: t.people, shareCents: -t.delta_cents, paidAll: paidAll.has(t.id) } : undefined} lastPeople={m.lastPeople}
+                      budget={{ value: t.category_id ?? "", parts: t.parts && scaleParts(t.parts, t.total_cents ?? -t.delta_cents), options: budgetOptions(choices) }} />
+                    <Field label="Day" name="day" type="date" defaultValue={t.occurred_on} min={m.openedOn} max={today} required />
+                    <ReceiptField label={t.receipt_path ? "Replace the photo or PDF" : undefined} />
+                  </ActionForm>
+                );
                 return (
                   <li key={t.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 py-2 sm:grid-cols-[auto_1fr_9rem_5.5rem_auto]">
                     <ItemIcon icon={b?.icon} color={b?.color} />
-                    <div className="min-w-0"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{dayLabel(t.occurred_on, today)}{t.total_cents !== null && `, your share of ${money(t.total_cents)}`}</p></div>
-                    <div className="max-sm:col-span-2 max-sm:col-start-1 max-sm:row-start-2"><CategorySelect payment={t.id} value={t.category_id ?? ""} label={t.label} choices={choices} /></div>
-                    <p className="text-right font-semibold">{money(-t.delta_cents)}</p>
+                    <div className="min-w-0"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{dayLabel(t.occurred_on, today)}{t.kind === "refund" && ", refund"}{t.total_cents !== null && `, your share of ${money(t.total_cents)}`}</p></div>
+                    <div className="max-sm:col-span-2 max-sm:col-start-1 max-sm:row-start-2"><CategorySelect payment={t.id} value={t.category_id ?? ""} label={t.label} choices={choices} split={!!t.parts} /></div>
+                    <p className="text-right font-semibold">{t.kind === "refund" ? `+${money(t.delta_cents)}` : money(-t.delta_cents)}</p>
                     <div className="flex justify-end sm:min-w-33">
                       {t.receipt_path && <a href={`/receipts/${t.id}`} target="_blank" rel="noreferrer" className="icon-button" aria-label={`Receipt for ${t.label}`}><Paperclip aria-hidden size={16} /></a>}
                       <EditSheet title="Edit payment" name={t.label}>
-                        <ActionForm action={editSpending} hidden={{ id: t.id }} submit="Save">
-                          <Field label="Name" name="label" defaultValue={t.label} maxLength={120} required />
-                          <SharedAmount kind="spending" defaultValue={amountText(t.total_cents ?? -t.delta_cents)} now={t.people ? { people: t.people, paidAll: paidAll.has(t.id) } : undefined} lastPeople={m.lastPeople} />
-                          <Select label="Budget" name="category" defaultValue={t.category_id ?? ""} options={[["", "No budget"], ...choices.map((c): [string, string] => [c.id, c.name])]} />
-                          <Field label="Day" name="day" type="date" defaultValue={t.occurred_on} min={m.openedOn} max={today} required />
-                          <ReceiptField label={t.receipt_path ? "Replace the photo or PDF" : undefined} />
-                        </ActionForm>
+                        {editor}
                         {t.receipt_path && <ActionForm action={removeReceipt} hidden={{ id: t.id }} ask="Delete this photo or PDF? The payment stays." className="mt-3 grid gap-2" submit="Delete the photo or PDF" buttonClass="button button-quiet" />}
                       </EditSheet>
-                      <RemoveMovement id={t.id} label={`Delete ${t.label}`} ask={t.people ? `Delete ${t.label}? Your share, and anything lent or paid back on it, is undone too.` : `Delete ${t.label}, ${money(-t.delta_cents)}? The money goes back into your balance.`} />
+                      <RemoveMovement id={t.id} label={`Delete ${t.label}`} ask={t.kind === "refund" ? `Delete this ${money(t.delta_cents)} refund from ${t.label}? It comes off your balance.` : t.total_cents !== null ? `Delete ${t.label}? Your share, and anything lent or paid back on it, is undone too.` : `Delete ${t.label}, ${money(-t.delta_cents)}? The money goes back into your balance.`} />
                     </div>
+                    {(warnings.length > 0 || idea || t.items) && (
+                      <div className="col-span-full grid gap-2 pb-1">
+                        <PaymentWarnings id={t.id} name={t.label} warnings={warnings} editor={editor} />
+                        {idea && !t.category_id && !t.parts && <BudgetSuggestion draft={idea} name={t.label} budget={categoryName(idea.entry.category, budgets) ?? "this budget"} />}
+                        {t.items && (
+                          <details className="small"><summary className="min-h-11 cursor-pointer content-center font-medium">{plural(t.items.length, "item")} on the receipt</summary>
+                            <ul className="grid grid-cols-1 gap-1 pb-2">{t.items.map((i, n) => <li key={n} className="flex justify-between gap-4"><span className="min-w-0 truncate">{i.name}</span><span>{i.cents === null ? "No price" : money(i.cents)}</span></li>)}</ul></details>
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}

@@ -17,7 +17,7 @@ import { forecast } from "@/lib/money/plan";
 
 export const metadata = { title: "Bills" };
 type Bill = Money["bills"][number];
-const every = { weekly: "each week", monthly: "each month", yearly: "each year" };
+const every = { weekly: "each week", monthly: "each month", yearly: "each year", once: "once" };
 
 type Savings = Money["savings"][number];
 
@@ -26,8 +26,8 @@ function BillForm({ bill, m }: { bill?: Bill; m: Money }) {
   return (
     <ActionForm action={saveBill} hidden={{ id: bill?.id ?? "" }} submit={bill ? "Save" : "Add bill"}>
       <Field label="Name" name="name" defaultValue={bill?.name} maxLength={60} placeholder="Internet" autoComplete="off" required />
-      <SharedAmount kind="bill" defaultValue={bill && amountText(bill.totalCents ?? bill.shareCents)} now={bill?.people ? { people: bill.people, paidAll: bill.paysAll } : undefined} lastPeople={m.lastPeople} />
-      <Select label="How often" name="cadence" defaultValue={bill?.cadence ?? "monthly"} options={[["monthly", "Every month"], ["weekly", "Every week"], ["yearly", "Every year"]]} />
+      <SharedAmount kind="bill" defaultValue={bill && amountText(bill.totalCents ?? bill.shareCents)} now={bill?.totalCents ? { people: bill.people, shareCents: bill.shareCents, paidAll: bill.paysAll } : undefined} lastPeople={m.lastPeople} />
+      <Select label="How often" name="cadence" defaultValue={bill?.cadence ?? "monthly"} options={[["monthly", "Every month"], ["weekly", "Every week"], ["yearly", "Every year"], ["once", "Just once"]]} />
       <Field label="Next due" name="due" type="date" defaultValue={bill?.next} min={bill && bill.next < today ? bill.next : today} required />
       {savings.length > 0 && (
         <div>
@@ -92,7 +92,7 @@ export default async function Page() {
   const addSavings = <Sheet title="Add a savings account" className="button button-quiet" trigger={<><Plus aria-hidden size={18} />Add a savings account</>}><SavingsForm /></Sheet>;
   const byThen = m.pay.cadence === "irregular" ? "this week" : "before payday";
   // The next due date follows from the latest payment, so only that one can be undone.
-  const canUndo = (t: { bill_id: string | null; due_on: string | null }) => !t.bill_id || bills.some((b) => b.id === t.bill_id && b.lastDue === t.due_on);
+  const canUndo = (t: { bill_id: string | null; due_on: string | null }) => !t.bill_id || !bills.some((b) => b.id === t.bill_id && b.lastDue !== t.due_on);
   const paid = m.recent.filter((t) => t.kind === "bill").slice(0, 6);
   if (bills.length === 0 && paid.length === 0 && m.savings.length === 0) {
     return (
@@ -173,7 +173,7 @@ export default async function Page() {
         <Card title="What they cost" icon={Repeat} badge={m.received.full && <Badge>{percent(cost.monthCents, m.received.cents)}% of {monthName(m.received.month)}’s pay</Badge>}>
           <DotNumber value={moneyRound(cost.monthCents)} className="h-11 self-start" />
           <p className="mb-6 mt-3 text-soft">a month, or {moneyRound(cost.yearCents)} a year</p>
-          <Split money={money} label="Monthly cost of each bill" parts={[...bills].map((b) => ({ name: b.name, cents: subscriptionCost([{ cents: b.shareCents, cadence: b.cadence }]).monthCents, color: `var(--${b.color})` })).sort((a, b) => b.cents - a.cents)} />
+          <Split money={money} label="Monthly cost of each bill" parts={[...bills].map((b) => ({ name: b.name, cents: subscriptionCost([{ cents: b.shareCents, cadence: b.cadence }]).monthCents, color: `var(--${b.color})` })).filter((b) => b.cents > 0).sort((a, b) => b.cents - a.cents)} />
         </Card>
         <Card title="Paid" icon={CalendarCheck} tone="moss" className="self-start">
           {paid.length === 0 ? <Empty title="Nothing paid yet.">Tick a bill when it leaves your bank. You can undo it here.</Empty> : (

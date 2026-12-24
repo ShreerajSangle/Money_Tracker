@@ -24,7 +24,7 @@ await run(100, async (db) => {
   const sam = await one("select user_id from members where display_name = 'Sam'");
   const me = await signIn("sam@example.com"), sheet = me.getByRole("dialog");
   await go(me, "start");
-  await setUp(me, { currency: "British pound, £", main: "1000", others: [["Backup account", "£400"]], budgets: { Food: "300" }, pay: async () => {
+  await setUp(me, { currency: "British pound, £", main: "1000", others: [["Backup account", "£400"]], budgets: { "Eating out & takeaways": "300" }, pay: async () => {
     await me.getByLabel("How often you’re paid").selectOption("weekly"); await me.getByLabel("Payday", { exact: true }).selectOption(String((new Date(`${today}T00:00:00Z`).getUTCDay() + 3) % 7 || 7));
     await me.getByLabel("Cushion").fill("0");
   } });
@@ -132,7 +132,7 @@ await run(100, async (db) => {
   step("someone with one account is never asked which, can’t reach another person’s, and keeps their own currency");
 
   const phone = await visitor(phoneSize); await phone.context().addCookies(await me.context().cookies());
-  await go(phone, "bills"); await phone.getByRole("button", { name: "Add spending, salary or a transfer" }).click(); const pop = phone.getByRole("dialog");
+  await go(phone, "bills"); await phone.getByRole("button", { name: "Add spending, salary, a transfer or files" }).click(); const pop = phone.getByRole("dialog");
   await pop.getByRole("button", { name: "Salary", exact: true }).click(); await shot(phone, "phone-salary"); await pop.getByRole("button", { name: "Transfer", exact: true }).click(); await shot(phone, "phone-transfer");
   await pop.getByLabel("How much").fill("10"); await pop.getByRole("button", { name: "Move it" }).click(); await pop.waitFor({ state: "detached" });
   await go(phone, ""); await shot(phone, "phone-overview", { fullPage: true });

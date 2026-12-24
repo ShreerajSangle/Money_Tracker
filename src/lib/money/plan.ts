@@ -1,11 +1,14 @@
 import { addDays, addMonths, daysBetween, paydayAfter, paydaysIn, type Day, type PaySchedule } from "./dates";
 
-export type Cadence = "weekly" | "monthly" | "yearly";
+export type Cadence = "weekly" | "monthly" | "yearly" | "once";
+/** Where a bill that comes only once goes after it is paid. */
+export const NEVER: Day = "9999-12-31";
 /** A repeating payment. `lastDue` is the latest due date already paid, taken from the ledger. */
 export type Repeating = { id: string; name: string; cents: number; cadence: Cadence; firstDue: Day; lastDue: Day | null };
 
 /** Counted from the first date each time, so a bill on the 31st returns to the 31st after February. */
 export function dueDate(b: Pick<Repeating, "cadence" | "firstDue">, n: number): Day {
+  if (b.cadence === "once") return n > 0 ? NEVER : addMonths(b.firstDue, n);
   if (b.cadence === "weekly") return addDays(b.firstDue, 7 * n);
   return addMonths(b.firstDue, b.cadence === "yearly" ? 12 * n : n);
 }
@@ -35,6 +38,7 @@ export function heldFor(b: Repeating, today: Day, pay: PaySchedule): number {
   const owed = duesBefore(b, nextPayday).length;
   const n = firstUnpaid(b) + owed;
   const from = dueDate(b, n - 1), to = dueDate(b, n);
+  if (to === NEVER) return owed * b.cents;
   const paydays = paydaysIn(from, to, pay);
   const passed = from > today ? 0 : paydaysIn(from, addDays(today, 1), pay);
   // Paid early: nothing is held until the next stretch begins.
@@ -91,6 +95,20 @@ export function afterSavings<T extends { cents: number; day: Day; savingsId: str
 export function shareOf(totalCents: number, people: number) {
   const share = Math.round(totalCents / people);
   return { share, rest: totalCents - share };
+}
+
+/** One budget's piece of a payment. */
+export type Part = { category_id: string | null; cents: number };
+/** The same pieces, in proportion, adding up to exactly `to`. For a shared cost, only a person's own part counts. */
+export function scaleParts(parts: Part[], to: number): Part[] {
+  const whole = parts.reduce((n, p) => n + p.cents, 0);
+  let placed = 0, given = 0;
+  return parts.map((p) => {
+    placed += p.cents;
+    const cents = Math.round((placed * to) / whole) - given;
+    given += cents;
+    return { ...p, cents };
+  }).filter((p) => p.cents > 0);
 }
 
 /** Where spending will end up if it goes on at the same rate. Days before the first record don't count. */

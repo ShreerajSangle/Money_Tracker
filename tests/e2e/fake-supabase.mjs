@@ -69,6 +69,7 @@ export async function startFakeSupabase(port, secretKey, demo) {
         if (["select", "order", "limit", "offset", "columns"].includes(k)) continue;
         const [, op, value] = v.match(/^(\w+)\.(.*)$/s);
         if (op === "in") { params.push(value.slice(1, -1).split(",").map((x) => x.replace(/^"|"$/g, ""))); where.push(`${k}::text = any($${params.length})`); continue; }
+        if (op === "is" && value === "null") { where.push(`${k} is null`); continue; }
         if (!operators[op]) throw new Error(`the stand-in does not know the filter ${op}`);
         params.push(value); where.push(`${k}::text ${operators[op]} $${params.length}`);
       }
@@ -81,7 +82,10 @@ export async function startFakeSupabase(port, secretKey, demo) {
         const { rows } = await tx.query(`select coalesce(jsonb_agg(to_jsonb(q)), '[]') as list from (select ${cols} from ${name}${filter}${order ? ` order by ${order}` : ""} ${page}) q`, params);
         return { status: 200, body: rows[0].list };
       }
-      if (req.method === "DELETE") { await tx.query(`delete from ${name}${filter}`, params); return { status: 204 }; }
+      if (req.method === "DELETE") {
+        if (!url.searchParams.has("select")) { await tx.query(`delete from ${name}${filter}`, params); return { status: 204 }; }
+        return { status: 200, body: (await tx.query(`delete from ${name}${filter} returning ${cols}`, params)).rows };
+      }
       const keys = [...new Set([body].flat().flatMap(Object.keys))];
       if (req.method === "POST") {
         // One statement for every row, so all of them are saved or none.

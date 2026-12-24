@@ -34,6 +34,9 @@ export const moneySeed = `
     select overlay(user_id::text placing '9' from 1)::uuid, user_id, 'spending', -2500, 'Electricity', 10000, 4, '2026-12-22' from members;
   insert into transactions (user_id, kind, delta_cents, label, shared_id, occurred_on)
     select user_id, 'lent', -7500, 'Electricity', id, occurred_on from transactions where people = 4;
+  insert into uploads (user_id, name, hash) select user_id, 'shop.jpg', repeat('a', 64) from members;
+  insert into drafts (id, user_id, upload_id, source, ref, seen, entry)
+    select overlay(user_id::text placing '8' from 1)::uuid, user_id, id, 'photo', 'photo-1', '{}', '{"label":"Shop"}' from uploads;
 `;
 
 export type Session = { sub: string; aal: "aal1" | "aal2"; mfaAt?: number; linkAt?: number };

@@ -5,7 +5,7 @@ import { requireMember } from "@/lib/access";
 import { addDays, addMonths, daysBetween, monthStart, paydayAfter, paydaysBetween, todayIn, weekStart, yearStart, type Day, type PaySchedule } from "./dates";
 import { moneyIn, type Currency } from "./format";
 import { fullWeeks, type Spend } from "./habits";
-import { afterSavings, debtPayment, duesBefore, goalStillToFund, heldFor, nextDue, safeToSpend, transferOf, type Cadence, type Held } from "./plan";
+import { afterSavings, debtPayment, duesBefore, goalStillToFund, heldFor, NEVER, nextDue, safeToSpend, transferOf, type Cadence, type Held, type Part } from "./plan";
 
 const PAGE = 1000;
 type Reply = PromiseLike<{ data: unknown[] | null; error: unknown }>;
@@ -22,20 +22,27 @@ export async function allRows<T>(page: (from: number, to: number) => Reply): Pro
 }
 
 export type Movement = {
-  id: string; kind: "opening" | "spending" | "income" | "adjustment" | "bill" | "goal" | "debt" | "savings" | "lent" | "repaid";
+  id: string; kind: "opening" | "spending" | "refund" | "income" | "adjustment" | "bill" | "goal" | "debt" | "savings" | "lent" | "repaid";
   delta_cents: number; label: string; category_id: string | null; occurred_on: Day;
   bill_id: string | null; goal_id: string | null; debt_id: string | null; due_on: Day | null; payday_on: Day | null;
   savings_id: string | null; to_savings_id: string | null; bank_cents: number; shared_id: string | null; total_cents: number | null; people: number | null; receipt_path: string | null;
+  parts: Part[] | null; items: Item[] | null; dismissed: string[];
 };
-export const movementColumns = "id, kind, delta_cents, label, category_id, occurred_on, bill_id, goal_id, debt_id, due_on, payday_on, savings_id, to_savings_id, bank_cents, shared_id, total_cents, people, receipt_path";
+/** A line read from a receipt. */
+export type Item = { name: string; cents: number | null };
+export const movementColumns = "id, kind, delta_cents, label, category_id, occurred_on, bill_id, goal_id, debt_id, due_on, payday_on, savings_id, to_savings_id, bank_cents, shared_id, total_cents, people, receipt_path, parts, items, dismissed";
 
 export type MonthRow = { month: Day; kind: string; category_id: string | null; total_cents: number };
 export type Period = "monthly" | "yearly";
-type Settings = { payday_weekday: number; pay_cadence: PaySchedule["cadence"]; pay_anchor: Day; pay_since: Day; typical_pay_cents: number; cushion_cents: number; time_zone: string; currency: Currency };
+type Settings = { payday_weekday: number; pay_cadence: PaySchedule["cadence"]; pay_anchor: Day; pay_since: Day; typical_pay_cents: number; cushion_cents: number; time_zone: string; currency: Currency; smart_since: string | null };
 type CategoryRow = { id: string; name: string; icon: string; color: string; limit_cents: number; period: Period };
 type BillRow = { id: string; name: string; icon: string; color: string; amount_cents: number; cadence: Cadence; first_due: Day; savings_id: string | null; total_cents: number | null; people: number | null; pays_all: boolean };
 type GoalRow = { id: string; name: string; icon: string; color: string; target_cents: number; already_saved_cents: number; weekly_cents: number };
 type DebtRow = { id: string; name: string; icon: string; color: string; borrowed_cents: number; start_cents: number; yearly_rate: number; payment_cents: number; cadence: "weekly" | "monthly"; first_due: Day };
+
+/** What a payment or refund adds to spending, by budget. A deleted budget counts as none. */
+export const spendsOf = (t: Pick<Movement, "occurred_on" | "delta_cents" | "label" | "category_id" | "parts">, known: Set<string>): Spend[] =>
+  (t.parts ?? [{ category_id: t.category_id, cents: -t.delta_cents }]).map((p) => ({ day: t.occurred_on, cents: p.cents, label: t.label, categoryId: p.category_id && known.has(p.category_id) ? p.category_id : null }));
 
 /** Everything the screens share, worked out once per request so they can't disagree. */
 export const loadMoney = cache(async (from: string) => {
@@ -45,7 +52,7 @@ export const loadMoney = cache(async (from: string) => {
   // From the start of this year, or last month if that was the year before.
   const monthsFrom = [yearStart(addDays(since, 70)), addMonths(monthStart(addDays(since, 70)), -1)].sort()[0];
   const [settingsReply, openingReply, balanceReply, categories, bills, goals, debts, totals, moves, recent, months, savingsRows, savingsTotals, owed] = await Promise.all([
-    db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, pay_since, typical_pay_cents, cushion_cents, time_zone, currency").maybeSingle(),
+    db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, pay_since, typical_pay_cents, cushion_cents, time_zone, currency, smart_since").maybeSingle(),
     db.from("transactions").select("occurred_on").eq("kind", "opening").maybeSingle(),
     db.from("bank_balance").select("balance_cents").maybeSingle(),
     allRows<CategoryRow>((a, b) => db.from("categories").select("id, name, icon, color, limit_cents, period").order("position").order("created_at").range(a, b)),
@@ -56,9 +63,9 @@ export const loadMoney = cache(async (from: string) => {
     allRows<{ from_category: string; to_category: string; amount_cents: number; period_start: Day }>((a, b) => db.from("budget_moves").select("from_category, to_category, amount_cents, period_start").gte("period_start", monthsFrom).order("id").range(a, b)),
     allRows<Movement>((a, b) => db.from("transactions").select(movementColumns).gte("occurred_on", since).order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)),
     allRows<MonthRow>((a, b) => db.from("monthly_totals").select("month, kind, category_id, total_cents").gte("month", monthsFrom).order("month").order("kind").order("category_id").range(a, b)),
-    allRows<{ id: string; name: string; start_cents: number }>((a, b) => db.from("savings").select("id, name, start_cents").order("created_at").range(a, b)),
+    allRows<{ id: string; name: string; start_cents: number; created_at: string }>((a, b) => db.from("savings").select("id, name, start_cents, created_at").order("created_at").range(a, b)),
     allRows<{ savings_id: string; month: Day; in_cents: number; out_cents: number; earned_cents: number; corrected_cents: number }>((a, b) => db.from("savings_totals").select("savings_id, month, in_cents, out_cents, earned_cents, corrected_cents").order("savings_id").order("month").range(a, b)),
-    allRows<{ shared_id: string; label: string; occurred_on: Day; total_cents: number; people: number; owed_cents: number }>((a, b) => db.from("owed_to_me").select("shared_id, label, occurred_on, total_cents, people, owed_cents").order("occurred_on").order("shared_id").range(a, b)),
+    allRows<{ shared_id: string; label: string; occurred_on: Day; total_cents: number; people: number | null; owed_cents: number }>((a, b) => db.from("owed_to_me").select("shared_id, label, occurred_on, total_cents, people, owed_cents").order("occurred_on").order("shared_id").range(a, b)),
   ]);
   if (settingsReply.error || openingReply.error || balanceReply.error) throw new Error("Could not load your records");
   const settings = settingsReply.data as Settings | null;
@@ -75,7 +82,7 @@ export const loadMoney = cache(async (from: string) => {
     const mine = savingsTotals.filter((t) => t.savings_id === s.id), now = mine.find((t) => t.month === month);
     const all = (column: "in_cents" | "out_cents" | "earned_cents" | "corrected_cents") => mine.reduce((n, t) => n + t[column], 0);
     const inCents = all("in_cents"), outCents = all("out_cents"), earnedCents = all("earned_cents"), correctedCents = all("corrected_cents");
-    return { id: s.id, name: s.name, startCents: s.start_cents, inCents, outCents, earnedCents, correctedCents, balanceCents: s.start_cents + inCents - outCents + earnedCents + correctedCents, monthInCents: now?.in_cents ?? 0, monthOutCents: now?.out_cents ?? 0 };
+    return { id: s.id, name: s.name, addedOn: s.created_at.slice(0, 10) as Day, startCents: s.start_cents, inCents, outCents, earnedCents, correctedCents, balanceCents: s.start_cents + inCents - outCents + earnedCents + correctedCents, monthInCents: now?.in_cents ?? 0, monthOutCents: now?.out_cents ?? 0 };
   });
   // The main account first. Its empty id is what forms send for it.
   const accounts = [{ id: "", name: "Main account", balanceCents }, ...savings.map(({ id, name, balanceCents }) => ({ id, name, balanceCents }))];
@@ -87,7 +94,7 @@ export const loadMoney = cache(async (from: string) => {
     // `cents` is what leaves the bank. Someone who pays a shared bill for everyone needs all of it.
     const repeating = { id: b.id, name: b.name, cents: b.pays_all ? b.total_cents! : b.amount_cents, cadence: b.cadence, firstDue: b.first_due, lastDue: linked.get(b.id)?.last_due ?? null };
     return { ...repeating, icon: b.icon, color: b.color, next: nextDue(repeating), heldCents: heldFor(repeating, today, pay), shareCents: b.amount_cents, totalCents: b.total_cents, people: b.people, paysAll: b.pays_all, savingsId: b.savings_id };
-  }).sort((a, b) => a.next.localeCompare(b.next));
+  }).filter((b) => b.next !== NEVER).sort((a, b) => a.next.localeCompare(b.next));
 
   const debtList = debts.map((d) => {
     const paidHereCents = linked.get(d.id)?.total_cents ?? 0;
@@ -110,7 +117,10 @@ export const loadMoney = cache(async (from: string) => {
     return { ...goal, icon: g.icon, color: g.color, alreadySavedCents: g.already_saved_cents, stillToFundCents: goalStillToFund(goal, weeksToCover) };
   });
 
-  const spends: Spend[] = recent.filter((t) => t.kind === "spending").map((t) => ({ day: t.occurred_on, cents: -t.delta_cents, label: t.label, categoryId: t.category_id }));
+  // Whole payments, for counting them. For totals, each piece counts in its own budget and a refund takes its amount off.
+  const payments: Spend[] = recent.filter((t) => t.kind === "spending").map((t) => ({ day: t.occurred_on, cents: -t.delta_cents, label: t.label, categoryId: t.category_id }));
+  const known = new Set(categories.map((c) => c.id));
+  const spends = recent.filter((t) => t.kind === "spending" || t.kind === "refund").flatMap((t) => spendsOf(t, known));
   const thisWeek = spends.filter((s) => s.day >= week && s.day <= today);
   const thisMonth = spends.filter((s) => s.day >= month && s.day <= today);
   const periodOf = new Map(categories.map((c) => [c.id, c.period]));
@@ -121,6 +131,8 @@ export const loadMoney = cache(async (from: string) => {
       .reduce((n, m) => n + (m.to_category === c.id ? m.amount_cents : 0) - (m.from_category === c.id ? m.amount_cents : 0), 0);
     return {
       id: c.id, name: c.name, icon: c.icon, color: c.color, period: c.period, usualCents: c.limit_cents, limitCents: c.limit_cents + moved,
+      // Never given a limit, which isn’t the same as having used it all up.
+      noLimit: c.limit_cents === 0 && moved === 0,
       spentCents: -months.filter((r) => r.kind === "spending" && r.category_id === c.id && r.month >= start).reduce((n, r) => n + r.total_cents, 0),
     };
   });
@@ -143,15 +155,15 @@ export const loadMoney = cache(async (from: string) => {
   const askFrom = [addDays(openedOn, 1), settings.pay_since, addDays(today, -55)].sort().at(-1)!;
   const unanswered = pay.cadence === "irregular" ? [] : paydaysBetween(askFrom, addDays(today, 1), pay).filter((day) => !answered.has(day));
 
-  const inMonth = (from: Day, kind: string) => Math.abs(months.filter((r) => r.month === from && r.kind === kind).reduce((n, r) => n + r.total_cents, 0));
+  const earned = (from: Day) => months.filter((r) => r.month === from && r.kind === "income").reduce((n, r) => n + r.total_cents, 0);
   // Pay that really arrived: last month if all of it was recorded, otherwise this month so far.
-  const lastMonth = addMonths(month, -1), full = openedOn <= lastMonth && inMonth(lastMonth, "income") > 0;
-  const received = { month: full ? lastMonth : month, full, cents: inMonth(full ? lastMonth : month, "income") };
+  const lastMonth = addMonths(month, -1), full = openedOn <= lastMonth && earned(lastMonth) > 0;
+  const received = { month: full ? lastMonth : month, full, cents: earned(full ? lastMonth : month) };
   const monthly = budgets.filter((b) => b.period === "monthly");
 
   return {
-    db, member, settings, ...moneyIn(settings.currency), accounts, accountName, transferText, weekday, pay, answered, today, week, month, year, nextPayday, openedOn, balanceCents, bills: billList, debts: debtList, goals: goalList, savings, owed, budgets, monthly, months, received, expected, recent, spends, thisWeek, thisMonth, safe, unanswered,
-    receivedWeekCents: recent.filter((t) => t.kind === "income" && t.occurred_on >= week).reduce((n, t) => n + t.delta_cents, 0), receivedMonthCents: inMonth(month, "income"),
+    db, member, settings, ...moneyIn(settings.currency), accounts, accountName, transferText, weekday, pay, answered, today, week, month, year, nextPayday, openedOn, balanceCents, bills: billList, debts: debtList, goals: goalList, savings, owed, budgets, monthly, months, received, expected, recent, payments, spends, thisWeek, thisMonth, safe, unanswered,
+    receivedWeekCents: recent.filter((t) => t.kind === "income" && t.occurred_on >= week).reduce((n, t) => n + t.delta_cents, 0), receivedMonthCents: earned(month),
     spentCents: thisWeek.reduce((n, s) => n + s.cents, 0),
     weeks: fullWeeks(openedOn, today, weekday),
     // Offered the next time something is shared. Nobody's household size is assumed.
