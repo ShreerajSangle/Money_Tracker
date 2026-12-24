@@ -4,9 +4,9 @@ import { CurrencyProvider } from "@/components/currency";
 import { Menu } from "@/components/menu";
 import type { Account, Choice } from "@/components/money-fields";
 import { getAccess } from "@/lib/access";
-import { env } from "@/lib/env";
 import { todayIn } from "@/lib/money/dates";
 import type { Currency } from "@/lib/money/format";
+import { photosFor } from "@/lib/smart/suggest";
 
 /** What the phone's Add button needs. Null until setup is done. */
 async function addDetails() {
@@ -22,7 +22,7 @@ async function addDetails() {
   if (!settings.data || !opening.data) return null;
   return {
     choices: (categories.data ?? []) as Choice[], savings: (savings.data ?? []) as Account[], lastPeople: (shared.data?.people ?? null) as number | null,
-    today: todayIn(settings.data.time_zone), since: opening.data.occurred_on as string, currency: settings.data.currency as Currency, smart: !!settings.data.smart_since && !!env.groqKey,
+    today: todayIn(settings.data.time_zone), since: opening.data.occurred_on as string, currency: settings.data.currency as Currency, photos: photosFor(settings.data.smart_since),
   };
 }
 

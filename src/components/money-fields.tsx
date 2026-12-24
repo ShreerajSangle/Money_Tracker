@@ -5,7 +5,7 @@ import { startTransition, useEffect, useId, useOptimistic, useRef, useState, typ
 import { addPay, addSpending, payBill, payDebt, removeItem, removeMovement, saveSavings, setAmount, setCategory, transfer } from "@/app/actions/money";
 import { amountText } from "@/lib/money/format";
 import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
-import { AddFiles } from "./add-files";
+import { AddFiles, type Photos } from "./add-files";
 import { useMoney } from "./currency";
 import { ActionForm, Sheet } from "./action-form";
 import { Field } from "./forms";
@@ -139,11 +139,10 @@ export function SavingsForm({ account }: { account?: Account & { balanceCents: n
   );
 }
 
-/** `smart`: photos can be read. */
 export type AddDetails = { choices: Choice[]; today: string; since: string; lastPeople: number | null };
 
 /** The phone's middle button: spending first, since it's needed most, then salary, and transfers for people with two accounts. */
-export function AddAny({ savings, smart, ...add }: AddDetails & { savings: Account[]; smart: boolean }) {
+export function AddAny({ savings, photos, ...add }: AddDetails & { savings: Account[]; photos: Photos }) {
   const [what, setWhat] = useState("Spending");
   const accounts = { savings, today: add.today, since: add.since };
   return (
@@ -151,7 +150,7 @@ export function AddAny({ savings, smart, ...add }: AddDetails & { savings: Accou
       <div className="mb-4 flex flex-wrap gap-1.5">
         {["Spending", "Salary", ...(savings.length ? ["Transfer"] : []), "Files"].map((v) => <button key={v} type="button" className="chip" aria-pressed={what === v} onClick={() => setWhat(v)}>{v}</button>)}
       </div>
-      {what === "Spending" ? <QuickAdd {...add} /> : what === "Salary" ? <AddPay {...accounts} choices={add.choices} /> : what === "Transfer" ? <TransferForm {...accounts} /> : <AddFiles smart={smart} />}
+      {what === "Spending" ? <QuickAdd {...add} /> : what === "Salary" ? <AddPay {...accounts} choices={add.choices} /> : what === "Transfer" ? <TransferForm {...accounts} /> : <AddFiles photos={photos} />}
     </>
   );
 }

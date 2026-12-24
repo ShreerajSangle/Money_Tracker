@@ -16,6 +16,7 @@ import { paydayAfter, todayIn } from "@/lib/money/dates";
 import { amountText, currencies, moneyIn, percent, plural, type Currency } from "@/lib/money/format";
 import { allRows } from "@/lib/money/load";
 import { env } from "@/lib/env";
+import { WhatIsSent } from "@/components/what-is-sent";
 import { MIN_EXAMPLES } from "@/lib/smart/classifier";
 import { reviewedBy, scoreOf } from "@/lib/smart/suggest";
 
@@ -59,16 +60,7 @@ export default async function Page() {
             </Card>
             <Card title="Smart entry" icon={ScanText} badge={<Badge good={on}>{on ? "On" : "Off"}</Badge>}>
               <p className="text-soft">Reads photos and PDFs, and suggests what unclear payments were for. You approve everything before it counts.</p>
-              <details className="mb-3">
-                <summary className="min-h-11 cursor-pointer content-center font-medium">What is sent, and where</summary>
-                <ul className="small grid list-disc gap-1.5 pl-5 text-soft">
-                  <li>Photos go to Groq, an outside AI service, made smaller and without their location. Everything you can see in the photo is sent, so crop out anything private.</li>
-                  <li>So does the text of photos and PDFs, with long card and account numbers hidden.</li>
-                  <li>For a payment the app can’t work out: its name, amount and direction. The name can be a person’s.</li>
-                  <li>Your budget names, and a few earlier choices that match.</li>
-                  <li>Never your balance, your history, or a whole bank statement. Statements are read by this app.</li>
-                </ul>
-              </details>
+              <WhatIsSent />
               {!env.groqKey && <p className="small mb-3 text-soft">This site has no Groq key yet, so nothing is sent and photos can’t be read. Statements work.</p>}
               <ActionForm action={setSmart} hidden={on ? {} : { on: "1" }} key={String(on)} submit={on ? "Turn it off" : "Turn it on"} buttonClass={on ? "button button-quiet" : "button"} />
               {score.reviewed > 0 && (

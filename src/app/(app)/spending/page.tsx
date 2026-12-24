@@ -21,7 +21,7 @@ import { scaleParts } from "@/lib/money/plan";
 import { checkPayment } from "@/lib/smart/checks";
 import { categoryName } from "@/lib/smart/entry";
 import { knownFor, loadReview } from "@/lib/smart/review";
-import { canAsk } from "@/lib/smart/suggest";
+import { photosFor } from "@/lib/smart/suggest";
 
 export const metadata = { title: "Spending" };
 const PER_PAGE = 25;
@@ -85,7 +85,7 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
       <div className="grid gap-5 lg:grid-cols-4">
         <ReviewCard m={m} review={review} />
         <Card title="Add spending" icon={Plus} tone="umber"><QuickAdd choices={choices} today={today} since={m.openedOn} lastPeople={m.lastPeople} />
-          <div className="mt-3"><Sheet title="Add photos or a statement" label="Add photos or a statement" className="button button-quiet w-full" trigger={<><FileUp aria-hidden size={18} />Photos, statement</>}><AddFiles smart={canAsk(m)} /></Sheet></div>
+          <div className="mt-3"><Sheet title="Add photos or a statement" label="Add photos or a statement" className="button button-quiet w-full" trigger={<><FileUp aria-hidden size={18} />Photos, statement</>}><AddFiles photos={photosFor(m.settings.smart_since)} /></Sheet></div>
         </Card>
         <Card title="Day by day" icon={ChartColumn} tone="burgundy" className="lg:col-span-2" badge={<Badge>{plural(days.filter((d) => d.cents === 0).length, "day")} at {money(0)}</Badge>}>
           <div className="mb-6 flex flex-wrap items-end gap-x-4 gap-y-2">

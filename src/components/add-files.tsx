@@ -3,15 +3,20 @@
 import { Check, CircleAlert, FileUp, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
-import { addFile } from "@/app/actions/drafts";
+import { addFile, setSmart } from "@/app/actions/drafts";
+import { ActionForm } from "./action-form";
 import { shrink } from "./receipt-field";
+import { WhatIsSent } from "./what-is-sent";
+
+export type Photos = "on" | "off" | "none";
 
 type Row = { name: string; state: "waiting" | "adding" | "done" | "failed"; text: string };
 const marks = { waiting: null, adding: <LoaderCircle aria-hidden size={18} className="animate-spin motion-reduce:animate-none" />, done: <Check aria-hidden size={18} />, failed: <CircleAlert aria-hidden size={18} className="text-alert" /> };
 const statements = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 /** Many at once, sent one by one. Everything lands in the review card, and nothing counts until it's approved there. */
-export function AddFiles({ smart }: { smart: boolean }) {
+export function AddFiles({ photos }: { photos: Photos }) {
+  const smart = photos === "on";
   const id = useId(), [rows, setRows] = useState<Row[]>([]), [busy, setBusy] = useState(false);
   async function send(files: File[]) {
     setBusy(true);
@@ -30,13 +35,21 @@ export function AddFiles({ smart }: { smart: boolean }) {
   }
   return (
     <div className="grid gap-4">
+      {photos === "off" && (
+        <div className="border-b border-line pb-5">
+          <h3 className="font-semibold">Add photos of receipts and bills</h3>
+          <p className="mt-1 text-soft">An outside AI service, Groq, reads them for you. Turn this on first. You can turn it off in Account.</p>
+          <WhatIsSent />
+          <ActionForm action={setSmart} hidden={{ on: "1" }} submit="Turn on photos" stay />
+        </div>
+      )}
       <p className="text-soft">{smart ? "Receipts, bills, screenshots of payments, or a bank statement as Excel or CSV. Choose as many as you like." : "A bank statement saved as Excel or CSV."} You’ll check everything before it counts.</p>
       <div>
         <label htmlFor={id} className="mb-1.5 block font-medium">Files</label>
         <input id={id} type="file" multiple disabled={busy} accept={smart ? `image/jpeg,image/png,image/webp,application/pdf,${statements}` : statements} className="field file-field"
           onChange={(e) => { const files = [...e.currentTarget.files ?? []]; e.currentTarget.value = ""; if (files.length) void send(files); }} />
       </div>
-      {!smart && <p className="small text-soft">To have photos and PDFs read too, turn on Smart entry in <Link href="/account" className="font-medium underline underline-offset-4">Account</Link>.</p>}
+      {photos === "none" && <p className="small text-soft">Photos can’t be read on this site yet, because it has no Groq key.</p>}
       {rows.length > 0 && (
         <>
           <ul aria-live="polite" className="divide-y divide-line">

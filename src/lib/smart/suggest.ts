@@ -1,6 +1,7 @@
 import "server-only";
 import type { Money } from "@/lib/money/load";
 import { env } from "@/lib/env";
+import type { Photos } from "@/components/add-files";
 import { train, tryOut, withClassifier, type Example } from "./classifier";
 import { categoryName, draftColumns, entryFrom, isNew, type Answer, type Draft, type Entry, type Guess, type Seen } from "./entry";
 import { answersSchema, namePrompt, toAnswers } from "./facts";
@@ -11,6 +12,8 @@ const BATCH = 40, REVIEWED = 1000, GIVE_UP_AFTER = 10 * 60_000;
 
 /** Photos and unknown names are only ever sent when the person has switched this on. */
 export const canAsk = (m: Money) => !!m.settings.smart_since && !!env.groqKey;
+/** "off" is the person's choice to change. "none" means this site has no key. */
+export const photosFor = (since: string | null): Photos => (!env.groqKey ? "none" : since ? "on" : "off");
 
 /** Everything this person has approved, newest first. Nobody else's is ever read. */
 export async function reviewedBy(db: Money["db"]) {

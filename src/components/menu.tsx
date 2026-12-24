@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { toggleTheme } from "@/app/actions/theme";
 import { Sheet } from "./action-form";
+import type { Photos } from "./add-files";
 import { AddAny, type Account, type AddDetails } from "./money-fields";
 import { places } from "./places";
 import { Coin } from "./water";
@@ -29,7 +30,7 @@ function Place({ href, label, icon: Icon, here }: { href: string; label: string;
   );
 }
 
-export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add: (AddDetails & { savings: Account[]; smart: boolean }) | null }) {
+export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add: (AddDetails & { savings: Account[]; photos: Photos }) | null }) {
   const path = usePathname();
   const elsewhere = [...places.filter((p) => !onPhoneBar.includes(p.href)), { href: "/account", label: "Account", icon: User }, ...(owner ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : [])];
   const inMore = elsewhere.some((p) => p.href === path);

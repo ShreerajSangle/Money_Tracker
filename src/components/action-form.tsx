@@ -37,17 +37,19 @@ export function Sheet({ title, trigger, className = "button", label, children }:
 type Props = {
   action: (state: MoneyState, form: FormData) => Promise<MoneyState>;
   submit?: ReactNode; busy?: string; hidden?: Record<string, string>; ask?: string; className?: string; buttonClass?: string; buttonLabel?: string; children?: ReactNode;
+  /** Leaves the sheet open once saved. */
+  stay?: boolean;
 };
 
 /** Keeps what was typed when something is wrong, and clears or closes once it is saved. */
-export function ActionForm({ action, submit, busy = "Saving…", hidden = {}, ask, className = "grid gap-4", buttonClass = "button", buttonLabel, children }: Props) {
+export function ActionForm({ action, submit, busy = "Saving…", hidden = {}, ask, className = "grid gap-4", buttonClass = "button", buttonLabel, children, stay = false }: Props) {
   const [state, dispatch, pending] = useActionState(action, {});
   const close = useContext(CloseSheet);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!state.done) return;
     form.current?.reset();
-    close?.();
+    if (!stay) close?.();
     // Only when a save finishes, not whenever the sheet re-renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.done]);

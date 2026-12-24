@@ -58,12 +58,17 @@ await run(110, async (db) => {
   };
 
   // Off, until the person turns it on ---------------------------------------
-  await go(me, "spending"); await press(me, "Add photos or a statement"); await see(me, "To have photos and PDFs read too, turn on Smart entry");
+  await go(me, "spending"); await press(me, "Add photos or a statement"); await see(me, "Add photos of receipts and bills");
   const ink = (el) => getComputedStyle(el).color;
   assert.equal(await sheet.evaluate(ink), await me.locator("body").evaluate(ink), "a window opened from a dark card can still be read");
   await sheet.getByLabel("Files", { exact: true }).setInputFiles([await photo("off.png")]); await see(me, "Turn on Smart entry in Account");
   assert.equal(state.sent.length, 0, "nothing is sent while it is off");
-  await go(me, "account"); await see(me, "What is sent, and where"); await press(me, "Turn it on"); await me.getByRole("button", { name: "Turn it off" }).waitFor();
+  const picker = sheet.getByLabel("Files", { exact: true }), takesPhotos = async () => (await picker.getAttribute("accept")).includes("image/jpeg");
+  await go(me, "spending"); await press(me, "Add photos or a statement");
+  assert.equal(await takesPhotos(), false); await see(me, "What is sent, and where");
+  if (process.env.SHOTS) await me.screenshot({ path: `${process.env.SHOTS}/photos-off.png` });
+  await press(me, "Turn on photos"); await settles(takesPhotos, true, "the same window then takes photos");
+  await go(me, "account"); await me.getByRole("button", { name: "Turn it off" }).waitFor();
   assert.ok(!(await me.content()).includes("test-groq-key"), "the key never reaches the browser");
   step("photos are refused and nothing is sent until Smart entry is turned on");
 
