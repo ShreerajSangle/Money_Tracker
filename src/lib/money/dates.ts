@@ -20,11 +20,30 @@ export function addMonths(day: Day, n: number): Day {
 export const todayIn = (timeZone: string, now = new Date()): Day =>
   new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
-/** The most recent payday, today included. A money week runs from one payday to the day before the next. */
-export const weekStart = (day: Day, payday: number) => addDays(day, -((weekday(day) - payday + 7) % 7));
+/** The first day of the week `day` is in, for weeks that begin on `startsOn`. */
+export const weekStart = (day: Day, startsOn: number) => addDays(day, -((weekday(day) - startsOn + 7) % 7));
+export const monthStart = (day: Day): Day => `${day.slice(0, 7)}-01`;
+export const yearStart = (day: Day): Day => `${day.slice(0, 4)}-01-01`;
 
-/** How many paydays fall on or after `from` and before `to`. */
-export function paydaysIn(from: Day, to: Day, payday: number) {
-  const first = addDays(weekStart(addDays(from, -1), payday), 7);
-  return first >= to ? 0 : Math.floor((daysBetween(first, to) - 1) / 7) + 1;
+export const payCadences = ["weekly", "fortnightly", "four-weekly", "monthly", "irregular"] as const;
+/** `anchor` is any one payday; the rest are counted from it. Irregular pay is planned a week at a time, from Mondays. */
+export type PaySchedule = { cadence: (typeof payCadences)[number]; anchor: Day };
+export const MONDAY: Day = "2026-01-05";
+const DAYS = { weekly: 7, fortnightly: 14, "four-weekly": 28, irregular: 7 };
+
+const paydayAt = ({ cadence, anchor }: PaySchedule, n: number) => (cadence === "monthly" ? addMonths(anchor, n) : addDays(anchor, n * DAYS[cadence]));
+/** Which payday, counted from the anchor, is the latest one on or before `day`. */
+function paydayIndex(s: PaySchedule, day: Day) {
+  if (s.cadence !== "monthly") return Math.floor(daysBetween(s.anchor, day) / DAYS[s.cadence]);
+  const [y, m] = day.split("-").map(Number), [ay, am] = s.anchor.split("-").map(Number);
+  const n = (y - ay) * 12 + m - am;
+  return paydayAt(s, n) > day ? n - 1 : n;
 }
+/** The first payday after `day`. */
+export const paydayAfter = (day: Day, s: PaySchedule) => paydayAt(s, paydayIndex(s, day) + 1);
+/** The paydays on or after `from` and before `to`. */
+export function paydaysBetween(from: Day, to: Day, s: PaySchedule): Day[] {
+  const first = paydayIndex(s, addDays(from, -1)) + 1, last = paydayIndex(s, addDays(to, -1));
+  return Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => paydayAt(s, first + i));
+}
+export const paydaysIn = (from: Day, to: Day, s: PaySchedule) => paydaysBetween(from, to, s).length;

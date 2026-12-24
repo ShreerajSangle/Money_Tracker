@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CalendarDays, ChartLine, Flame, Plus, WalletCards, Wallet } from "lucide-react";
+import { ArrowLeftRight, CalendarRange, ChartLine, Flame, Plus, WalletCards, Wallet } from "lucide-react";
 import Link from "next/link";
 import { saveBudget } from "@/app/actions/money";
 import { ActionForm, Sheet } from "@/components/action-form";
@@ -11,72 +11,106 @@ import { Amount, EditSheet, IconPicker, Stepper } from "@/components/money-field
 import { MoveMoney } from "@/components/move-money";
 import { PageHead } from "@/components/page-head";
 import { Water } from "@/components/water";
-import { addDays, daysBetween } from "@/lib/money/dates";
-import { amountText, euro, euroRound, percent, plural, shortDay } from "@/lib/money/format";
+import { addDays, addMonths, daysBetween, monthStart } from "@/lib/money/dates";
+import { amountText, euro, euroRound, monthName, percent, plural, shortDay } from "@/lib/money/format";
 import { subscriptionCost } from "@/lib/money/habits";
-import { loadMoney } from "@/lib/money/load";
+import { loadMoney, type Period } from "@/lib/money/load";
+import { pace } from "@/lib/money/plan";
 
 export const metadata = { title: "Budgets" };
 
-function BudgetForm({ budget }: { budget?: { id: string; name: string; weeklyCents: number; icon: string } }) {
+function BudgetForm({ budget, period }: { budget?: { id: string; name: string; usualCents: number; icon: string }; period: Period }) {
   return (
     <ActionForm action={saveBudget} hidden={{ id: budget?.id ?? "" }} submit={budget ? "Save" : "Add budget"}>
-      <Field label="Name" name="name" defaultValue={budget?.name} maxLength={40} placeholder="Food" autoComplete="off" required />
-      <Amount label="Limit each week" name="amount" defaultValue={budget && amountText(budget.weeklyCents)} placeholder="80" required />
+      <Field label="Name" name="name" defaultValue={budget?.name} maxLength={40} placeholder="Groceries" autoComplete="off" required />
+      <fieldset>
+        <legend className="mb-1.5 font-medium">Budget by</legend>
+        <div className="flex gap-1.5">
+          {([["monthly", "Month"], ["yearly", "Year"]] as const).map(([value, text]) => <label key={value} className="chip"><input type="radio" name="period" value={value} defaultChecked={value === period} className="sr-only" />{text}</label>)}
+        </div>
+      </fieldset>
+      <Amount label="Limit" name="amount" defaultValue={budget && amountText(budget.usualCents)} placeholder="300" required />
       <IconPicker value={budget?.icon ?? "bag"} />
     </ActionForm>
   );
 }
 
-export default async function Page() {
-  const m = await loadMoney("/budgets");
-  const { budgets, today, week, limitCents } = m;
-  const add = <Sheet title="Add a budget" trigger={<><Plus aria-hidden size={18} />Add a budget</>}><BudgetForm /></Sheet>;
+export default async function Page({ searchParams }: PageProps<"/budgets">) {
+  const [m, { view }] = await Promise.all([loadMoney("/budgets"), searchParams]);
+  const { today } = m, yearly = view === "year", per = yearly ? "year" : "month", period: Period = yearly ? "yearly" : "monthly";
+  const budgets = m.budgets.filter((b) => b.period === period);
+  const add = <Sheet title="Add a budget" trigger={<><Plus aria-hidden size={18} />Add a budget</>}><BudgetForm period={period} /></Sheet>;
+  if (m.budgets.length === 0) {
+    return (
+      <>
+        <PageHead today={today} title="No budgets yet." remark="Start with one." />
+        <Card title="Your first budget" icon={WalletCards} className="max-w-xl"><Empty title="Pick something you spend on every month." action={add}>Groceries is a good first one. Set a limit by the month or the year and see how much is left as you go.</Empty></Card>
+      </>
+    );
+  }
+  const choose = (
+    <nav aria-label="Monthly or yearly budgets" className="mb-5 flex gap-1.5">
+      <Link href="/budgets" scroll={false} className="chip" aria-current={!yearly}>Monthly budget</Link>
+      <Link href="/budgets?view=year" scroll={false} className="chip" aria-current={yearly}>Yearly budget</Link>
+    </nav>
+  );
   if (budgets.length === 0) {
     return (
       <>
-        <PageHead title="No budgets yet." remark="Start with one." />
-        <Card title="Your first budget" icon={WalletCards} className="max-w-xl"><Empty title="Pick something you spend on every week." action={add}>Food is a good first one. Set a weekly limit and see how much is left as you go.</Empty></Card>
+        <PageHead today={today} title={`No ${period} budgets yet.`} remark={yearly ? "For the once-in-a-while things." : "For the everyday things."} />
+        {choose}
+        <Card title={`Your first ${period} budget`} icon={WalletCards} className="max-w-xl">
+          <Empty title={yearly ? "Travel, gifts, car repairs." : "Food, groceries, transport."} action={add}>{yearly ? "Some costs don’t come every month. Give them one limit for the whole year." : "Set a limit for the month and see how much is left as you go."}</Empty>
+        </Card>
       </>
     );
   }
 
   // Money in no budget doesn't count against any, so it is left out here.
-  const filed = m.thisWeek.filter((s) => s.categoryId);
-  const spentCents = filed.reduce((n, s) => n + s.cents, 0), leftCents = limitCents - spentCents;
-  const gone = daysBetween(week, today) + 1;
-  const running = Array.from({ length: gone }, (_, i) => addDays(week, i)).map((day) => ({ day, cents: filed.filter((s) => s.day <= day).reduce((n, s) => n + s.cents, 0) }));
-  const paceCents = Math.round((spentCents / gone) * 7), end = addDays(week, 6);
-  const plan = Array.from({ length: 7 }, (_, i) => ({ day: addDays(week, i), cents: Math.round((limitCents * (i + 1)) / 7) }));
-  const ahead = plan.slice(gone - 1).map((p, i, list) => ({ day: p.day, cents: list.length > 1 ? Math.round(spentCents + ((paceCents - spentCents) * i) / (list.length - 1)) : spentCents }));
-  const spare = limitCents - paceCents;
+  const limitCents = budgets.reduce((n, b) => n + b.limitCents, 0), spentCents = budgets.reduce((n, b) => n + b.spentCents, 0), leftCents = limitCents - spentCents;
+  const start = yearly ? m.year : m.month, end = addMonths(start, yearly ? 12 : 1), last = addDays(end, -1);
+  const p = pace({ limitCents, spentCents, start, end, today, openedOn: m.openedOn });
+  const mine = new Set(budgets.map((b) => b.id));
+  // A month is drawn by the day. A year is drawn by the month, with today added.
+  const axis = yearly ? [...new Set([start, ...Array.from({ length: 12 }, (_, i) => addDays(addMonths(start, i + 1), -1)), today])].sort() : Array.from({ length: p.days }, (_, i) => addDays(start, i));
+  const spentBy = (day: string) => (yearly
+    ? day === start && day < today ? 0 : -m.months.filter((r) => r.kind === "spending" && mine.has(r.category_id ?? "") && r.month >= start && r.month <= monthStart(day)).reduce((n, r) => n + r.total_cents, 0)
+    : m.thisMonth.filter((s) => mine.has(s.categoryId ?? "") && s.day <= day).reduce((n, s) => n + s.cents, 0));
+  const running = axis.filter((day) => day <= today).map((day) => ({ day, cents: spentBy(day) }));
+  const ahead = axis.filter((day) => day >= today).map((day) => ({ day, cents: Math.round(spentCents + ((p.endCents - spentCents) * daysBetween(today, day)) / Math.max(1, p.left)) }));
+  const spare = limitCents - p.endCents;
   const tight = [...budgets].filter((b) => b.limitCents > 0).sort((a, b) => b.spentCents / b.limitCents - a.spentCents / a.limitCents)[0];
   const tightLeft = tight ? tight.limitCents - tight.spentCents : 0;
+  const usualCents = budgets.reduce((n, b) => n + b.usualCents, 0);
 
-  const pay = m.settings.typical_pay_cents;
-  const perWeek = (list: { cents: number; cadence: "weekly" | "monthly" | "yearly" }[]) => Math.round(subscriptionCost(list).yearCents / 52);
-  const billsWeek = perWeek(m.bills), debtsWeek = perWeek(m.debts), goalsWeek = m.goals.reduce((n, g) => n + (g.savedCents < g.targetCents ? g.weeklyCents : 0), 0), limitsWeek = budgets.reduce((n, b) => n + b.weeklyCents, 0);
-  const free = pay - billsWeek - debtsWeek - goalsWeek - limitsWeek;
+  // What a month asks for, next to pay that really arrived.
+  const aMonth = (list: { cents: number; cadence: "weekly" | "monthly" | "yearly" }[]) => subscriptionCost(list).monthCents;
+  const { received } = m, pay = received.cents;
+  const bills = aMonth(m.bills.map((b) => ({ cents: b.shareCents, cadence: b.cadence }))), debts = aMonth(m.debts), goals = aMonth(m.goals.filter((g) => g.savedCents < g.targetCents).map((g) => ({ cents: g.weeklyCents, cadence: "weekly" as const })));
+  const limits = m.budgets.reduce((n, b) => n + (b.period === "yearly" ? Math.round(b.usualCents / 12) : b.usualCents), 0);
+  const free = pay - bills - debts - goals - limits;
 
   return (
     <>
-      <PageHead
-        title={leftCents >= 0 ? `${euro(leftCents)} left in your budgets.` : `${euro(-leftCents)} over your budgets.`}
+      <PageHead today={today}
+        title={leftCents >= 0 ? `${euro(leftCents)} left this ${per}.` : `${euro(-leftCents)} over this ${per}.`}
         remark={tight && tight.spentCents >= tight.limitCents * 0.8 ? `Go easy on ${tight.name.toLowerCase()}.` : "Plenty of room."}
-        facts={[<><b>{percent(spentCents, limitCents)}%</b> used</>, <><b>{percent(gone, 7)}%</b> of the week gone</>, <>Starts again in <b>{plural(m.safe.days, "day")}</b></>]}
+        facts={[<><b>{percent(spentCents, limitCents)}%</b> used</>, <><b>{percent(p.gone, p.days)}%</b> of the {per} gone</>, <>Starts again in <b>{plural(p.left + 1, "day")}</b></>]}
         action={add}
       />
+      {choose}
       <div className="grid gap-5 lg:grid-cols-4">
-        <Card title="Each day" icon={CalendarDays} tone="midnight" className="min-h-72" badge={<Badge good={spare >= 0}>{spare >= 0 ? "On track" : "Slow down"}</Badge>}>
-          <Water level={limitCents ? (leftCents / limitCents) * 0.6 : 0} />
-          <DotNumber value={euroRound(Math.max(0, leftCents) / m.safe.days)} className="h-11 self-start" />
-          <p className="mt-3">a day keeps you in budget</p>
+        <Card title={yearly ? "Yearly budget" : "Monthly budget"} icon={CalendarRange} tone="midnight" className="min-h-72" badge={<Badge good={spare >= 0}>{spare >= 0 ? "On track" : "Slow down"}</Badge>}>
+          <Water level={limitCents ? (leftCents / limitCents) * 0.5 : 0} />
+          <DotNumber value={euroRound(Math.abs(leftCents))} className="h-11 self-start" />
+          <p className="mt-3">{leftCents >= 0 ? "left" : "over"}, of {euro(limitCents)} for {yearly ? today.slice(0, 4) : monthName(today)}</p>
+          <p className="mt-1 text-soft">{euro(spentCents)} spent so far</p>
           <p className="small mt-auto pt-8">This counts your limits only. <Link href="/" className="underline underline-offset-4">Safe to spend</Link> also counts bills, goals and your cushion.</p>
         </Card>
         <Card title="Your pace" icon={ChartLine} tone="burgundy" className="lg:col-span-2" badge={<Badge good={spare >= 0}>{euro(Math.abs(spare))} {spare >= 0 ? "to spare" : "over"}</Badge>}>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2"><DotNumber value={euroRound(paceCents)} className="h-11" /><p className="text-soft">spent by {shortDay(end)}<br />if you keep this pace</p></div>
-          <LineChart past={running} ahead={ahead} plan={plan} mark={{ point: running.at(-1)!, text: `Today ${euro(spentCents)}, plan ${euro(plan[gone - 1].cents)}` }}
-            label={`You’ve spent ${euro(spentCents)}. An even pace would be ${euro(plan[gone - 1].cents)} by today.`} from={shortDay(week)} to={shortDay(end)} />
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2"><DotNumber value={euroRound(p.endCents)} className="h-11" /><p className="text-soft">spent by {shortDay(last)}<br />if you keep this pace</p></div>
+          <LineChart past={running} ahead={ahead} plan={axis.map((day) => ({ day, cents: p.planOn(day) }))} mark={{ point: running.at(-1)!, text: `Today ${euro(spentCents)}, plan ${euro(p.planOn(today))}` }}
+            label={`You’ve spent ${euro(spentCents)}. An even pace would be ${euro(p.planOn(today))} by today.`} from={shortDay(start)} to={shortDay(last)} />
           <p className="small mt-2 text-soft">The thin line is an even pace to {euro(limitCents)}.</p>
         </Card>
         {tight && (
@@ -85,39 +119,39 @@ export default async function Page() {
             <p className="mb-6 mt-3 text-soft">{tightLeft >= 0 ? "left" : "over"}, of {euro(tight.limitCents)}</p>
             <div className="mt-auto grid gap-3">
               <p className="flex justify-between"><span>Budget used</span><span className="font-semibold">{euro(tight.spentCents)}</span></p><Bar value={tight.spentCents} of={tight.limitCents} color="var(--coin)" label="Budget used" />
-              <p className="flex justify-between"><span>Week gone</span><span className="font-semibold">{gone} of 7 days</span></p><Bar value={gone} of={7} label="Week gone" />
+              <p className="flex justify-between"><span>{yearly ? "Year" : "Month"} gone</span><span className="font-semibold">{p.gone} of {p.days} days</span></p><Bar value={p.gone} of={p.days} label={`${yearly ? "Year" : "Month"} gone`} />
             </div>
           </Card>
         )}
-        <Card title="All budgets" icon={WalletCards} className="lg:col-span-2" badge={<Badge>{euro(limitsWeek)} a week</Badge>}>
+        <Card title={yearly ? "Yearly budgets" : "Monthly budgets"} icon={WalletCards} className="lg:col-span-2" badge={<Badge>{euro(usualCents)} a {per}</Badge>}>
           <ul className="grid gap-x-8 xl:grid-cols-2">
             {budgets.map((b) => (
               <li key={b.id} className="border-b border-line py-3">
                 <div className="mb-2 flex items-center gap-2">
                   <ItemIcon icon={b.icon} color={b.color} />
-                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{b.name}</p><p className={`small ${b.spentCents > b.limitCents ? "font-semibold text-alert" : "text-soft"}`}>{b.spentCents > b.limitCents ? `${euro(b.spentCents - b.limitCents)} over` : `${euro(b.limitCents - b.spentCents)} left`}{b.limitCents !== b.weeklyCents && `, with ${euro(Math.abs(b.limitCents - b.weeklyCents))} moved ${b.limitCents > b.weeklyCents ? "in" : "out"}`}</p></div>
-                  <EditSheet title="Edit budget" name={b.name} remove={{ table: "categories", id: b.id, ask: `Delete the ${b.name} budget? Its payments stay, without a budget.` }}><BudgetForm budget={b} /></EditSheet>
+                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{b.name}</p><p className={`small ${b.spentCents > b.limitCents ? "font-semibold text-alert" : "text-soft"}`}>{b.spentCents > b.limitCents ? `${euro(b.spentCents - b.limitCents)} over` : `${euro(b.limitCents - b.spentCents)} left`}{b.limitCents !== b.usualCents && `, with ${euro(Math.abs(b.limitCents - b.usualCents))} moved ${b.limitCents > b.usualCents ? "in" : "out"}`}</p></div>
+                  <EditSheet title="Edit budget" name={b.name} remove={{ table: "categories", id: b.id, ask: `Delete the ${b.name} budget? Its payments stay, without a budget.` }}><BudgetForm budget={b} period={b.period} /></EditSheet>
                 </div>
                 <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1"><Bar value={b.spentCents} of={b.limitCents} color={`var(--${b.color})`} label={b.name} /></div>
-                  <Stepper table="categories" id={b.id} name={b.name} cents={b.weeklyCents} />
+                  <Stepper table="categories" id={b.id} name={b.name} cents={b.usualCents} per={per} step={yearly ? 5000 : 1000} />
                 </div>
               </li>
             ))}
           </ul>
         </Card>
         <Card title="Move money" icon={ArrowLeftRight} tone="moss">
-          {budgets.length > 1 ? <MoveMoney key={budgets.map((b) => b.limitCents).join()} budgets={budgets.map((b) => ({ id: b.id, name: b.name, freeCents: Math.max(0, b.limitCents - b.spentCents) }))} /> : <Empty title="This needs two budgets.">Add another, and you can lend money between them for a week.</Empty>}
+          {budgets.length > 1 ? <MoveMoney key={`${per}${budgets.map((b) => b.limitCents).join()}`} per={per} budgets={budgets.map((b) => ({ id: b.id, name: b.name, freeCents: Math.max(0, b.limitCents - b.spentCents) }))} /> : <Empty title={`This needs two ${period} budgets.`}>Add another, and you can lend money between them for a {per}.</Empty>}
         </Card>
-        <Card title="A typical pay" icon={Wallet} className="self-start" badge={pay > 0 && <Badge>{euro(pay)}</Badge>}>
+        <Card title={pay > 0 ? `${monthName(received.month)}’s pay` : "Your pay"} icon={Wallet} className="self-start" badge={pay > 0 && <Badge>{euro(pay)}</Badge>}>
           {pay > 0 ? (
             <>
-              <Split label={`How a typical week’s pay is shared out. ${free >= 0 ? `${euro(free)} is free.` : `It is ${euro(-free)} too little.`}`}
-                parts={[{ name: "Bills", cents: billsWeek, color: "var(--burgundy)" }, { name: "Budgets", cents: limitsWeek, color: "var(--champagne)" }, { name: "Goals", cents: goalsWeek, color: "var(--moss)" }, { name: "Debts", cents: debtsWeek, color: "var(--midnight)" }, ...(free > 0 ? [{ name: "Free", cents: free, color: "var(--well)" }] : [])]} />
-              {free < 0 && <p className="mt-4 font-medium text-alert">That’s {euro(-free)} more than a typical week’s pay.</p>}
-              <p className="small mt-4 text-soft">Bills and debts are averaged over the year.</p>
+              <Split label={`What a month asks for, next to the ${euro(pay)} you received. ${free >= 0 ? `${euro(free)} is free.` : `It is ${euro(-free)} more.`}`}
+                parts={[{ name: "Bills", cents: bills, color: "var(--burgundy)" }, { name: "Budgets", cents: limits, color: "var(--champagne)" }, { name: "Goals", cents: goals, color: "var(--moss)" }, { name: "Debts", cents: debts, color: "var(--midnight)" }, ...(free > 0 ? [{ name: "Free", cents: free, color: "var(--well)" }] : [])]} />
+              {free < 0 && received.full && <p className="mt-4 font-medium text-alert">A month asks for {euro(-free)} more than you received.</p>}
+              <p className="small mt-4 text-soft">{received.full ? "This is pay that really arrived, next to what one month asks for." : "This is your pay so far. It’s a fairer picture after a full month."}</p>
             </>
-          ) : <Empty title="No typical pay set." action={<Link href="/account" className="button button-quiet">Set it</Link>}>Add it to see how a week’s pay is shared out.</Empty>}
+          ) : <Empty title="No pay recorded yet." action={<Link href="/reports" className="button button-quiet">Add pay</Link>}>Once some arrives, you’ll see how a month shares it out.</Empty>}
         </Card>
       </div>
     </>

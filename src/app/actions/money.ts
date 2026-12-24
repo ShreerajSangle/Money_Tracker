@@ -1,14 +1,17 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { colorNames, iconNames, starterBudgets } from "@/components/icon-names";
 import { requireMember } from "@/lib/access";
-import { todayIn } from "@/lib/money/dates";
+import { addDays, daysBetween, MONDAY, payCadences, paydaysBetween, todayIn, weekday, type Day } from "@/lib/money/dates";
 import { euro, shortDay } from "@/lib/money/format";
-import { loadMoney } from "@/lib/money/load";
+import { loadMoney, type Money } from "@/lib/money/load";
 import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
+import { shareOf } from "@/lib/money/plan";
+import { deleteReceipt, storeReceipt } from "@/lib/receipts";
 
 /** `done` changes on every success, so a form knows to clear or close itself. */
 export type MoneyState = { error?: string; done?: number; note?: string };
@@ -36,7 +39,20 @@ const read = <T extends z.ZodType>(shape: T, form: FormData) => shape.safeParse(
 
 // Setup and settings --------------------------------------------------------
 
-const settings = { payday: z.coerce.number().int().min(1).max(7), typical: optionalAmount, cushion: optionalAmount };
+const settings = z.object({
+  cadence: z.enum(payCadences), payday: z.coerce.number().int().min(1).max(7).default(1), next: day.optional(), typical: optionalAmount.default(0), cushion: optionalAmount,
+}).refine((s) => s.next || s.cadence === "weekly" || s.cadence === "irregular");
+
+/** Any one payday is enough to work out the rest, and which day a spending week starts on. */
+function schedule({ cadence, payday, next }: z.infer<typeof settings>): { anchor: Day; payday: number } {
+  if (cadence === "weekly") return { anchor: addDays(MONDAY, payday - 1), payday };
+  if (cadence === "irregular") return { anchor: MONDAY, payday: 1 };
+  return { anchor: next!, payday: cadence === "monthly" ? 1 : weekday(next!) };
+}
+/** The zone comes from the person's device, so check it is one we can use. */
+function knownZone(zone: unknown) {
+  try { todayIn(String(zone)); return String(zone); } catch { return "Europe/Dublin"; }
+}
 
 /** A bank balance may be overdrawn, so a minus sign is allowed here and nowhere else. */
 function parseBalance(text: unknown) {
@@ -47,10 +63,10 @@ function parseBalance(text: unknown) {
 
 export const setUpMoney: Action = async (_, form) => {
   const { db } = await requireMember("/start");
-  const input = read(z.object(settings), form);
+  const input = read(settings, form);
   const balance = parseBalance(form.get("balance"));
   if (balance === null) return { error: "Enter your bank balance as a number, like 620 or 620.50." };
-  if (!input.success) return { error: "Check your pay and cushion. They should be numbers, like 450." };
+  if (!input.success) return { error: "Check your payday, pay and cushion. Amounts should be numbers, like 450." };
   const budgets = [];
   for (const b of starterBudgets) {
     const text = String(form.get(`limit-${b.name}`) ?? "").trim();
@@ -59,8 +75,9 @@ export const setUpMoney: Action = async (_, form) => {
     if (limit === null) return { error: `The ${b.name.toLowerCase()} budget should be a number, like 80.` };
     budgets.push({ ...b, limit });
   }
+  const zone = knownZone(form.get("zone"));
   const { error } = await db.rpc("set_up_money", {
-    payday: input.data.payday, typical_pay: input.data.typical, cushion: input.data.cushion, balance, start_on: todayIn("Europe/Dublin"), budgets,
+    ...schedule(input.data), cadence: input.data.cadence, typical_pay: input.data.typical, cushion: input.data.cushion, balance, start_on: todayIn(zone), zone, budgets,
   });
   // Already set up in another tab: carry on to the app.
   if (error && error.code !== "23505") return failed;
@@ -69,10 +86,16 @@ export const setUpMoney: Action = async (_, form) => {
 };
 
 export const saveSettings: Action = async (_, form) => {
-  const { db, member } = await requireMember("/account");
-  const input = read(z.object(settings), form);
-  if (!input.success) return { error: "Pay and cushion should be numbers, like 450." };
-  const { error } = await db.from("settings").update({ payday_weekday: input.data.payday, typical_pay_cents: input.data.typical, cushion_cents: input.data.cushion }).eq("user_id", member.user_id);
+  const { db, member, settings: now, nextPayday, today } = await loadMoney("/account");
+  const input = read(settings, form);
+  if (!input.success) return { error: "Check your payday. Pay and cushion should be numbers, like 450." };
+  const { cadence, typical, cushion, next } = input.data;
+  const plan = schedule(input.data);
+  // Same next payday: keep the known one, so pay on the 31st goes back to the 31st after a short month.
+  const same = cadence === now.pay_cadence && (cadence === "weekly" ? plan.payday === now.payday_weekday : cadence === "irregular" || next === nextPayday);
+  const { error } = await db.from("settings").update({
+    typical_pay_cents: typical, cushion_cents: cushion, ...(!same && { pay_cadence: cadence, payday_weekday: plan.payday, pay_anchor: plan.anchor, pay_since: today }),
+  }).eq("user_id", member.user_id);
   return saved(error, "Saved.");
 };
 
@@ -87,20 +110,81 @@ export const correctBalance: Action = async (_, form) => {
   return saved(error, `Corrected by ${euro(difference)}.`);
 };
 
+// Pay -----------------------------------------------------------------------
+
+/** Records money that arrived and, in the same step, any part of it moved to savings. */
+async function recordPay(m: Money, form: FormData, cents: number, on: Day, payday: Day | null, label: string) {
+  if (on > m.today || on < m.openedOn) return { error: `Choose a day from ${shortDay(m.openedOn)} to today. Earlier pay is already in your starting balance.` };
+  const move = optionalAmount.safeParse(String(form.get("save") ?? ""));
+  if (!move.success || move.data > cents) return { error: "The part for savings should be a number, and no more than your pay." };
+  const account = m.savings.find((s) => s.id === form.get("account")) ?? m.savings[0];
+  const rows: Record<string, unknown>[] = [{ kind: "income", delta_cents: cents, label, payday_on: payday, occurred_on: on }];
+  if (move.data && account) rows.push({ kind: "savings", delta_cents: -move.data, label: account.name, savings_id: account.id, occurred_on: on });
+  const { error } = await m.db.from("transactions").insert(rows);
+  return saved(error, `${euro(cents)} added${move.data && account ? `, ${euro(move.data)} of it to ${account.name}` : ""}.`);
+}
+
+/** Answers "did your pay arrive?". It counts in the month it arrived, which may not be the month of the payday. */
 export const confirmPay: Action = async (_, form) => {
-  const { db, unanswered } = await loadMoney("/");
-  const input = read(z.object({ payday: day, amount: z.string(), none: z.string().optional() }), form);
-  if (!input.success || !unanswered.includes(input.data.payday)) return { error: "That payday is already recorded." };
+  const m = await loadMoney("/");
+  const input = read(z.object({ payday: day, amount: z.string(), day: day.optional(), none: z.string().optional() }), form);
+  if (!input.success || !m.unanswered.includes(input.data.payday)) return { error: "That payday is already recorded." };
   const cents = input.data.none ? 0 : parseAmount(input.data.amount);
   if (cents === null || (!input.data.none && cents === 0)) return { error: "Enter what you received, like 450." };
-  const { error } = await db.from("transactions").insert({ kind: "income", delta_cents: cents, label: cents ? "Pay" : "No pay", payday_on: input.data.payday, occurred_on: input.data.payday });
+  return recordPay(m, form, cents, input.data.day ?? input.data.payday, input.data.payday, cents ? "Pay" : "No pay");
+};
+
+export const addPay: Action = async (_, form) => {
+  const m = await loadMoney("/reports");
+  const input = read(z.object({ amount: positive, day, what: z.enum(["pay", "other"]) }), form);
+  if (!input.success) return { error: "Enter what you received, like 450, and the day it arrived." };
+  const { amount: cents, day: on, what } = input.data;
+  if (what === "other") return recordPay(m, form, cents, on, null, "Other money in");
+  // Pay a few days early or late still answers for its payday, so the app doesn't ask again.
+  const near = m.pay.cadence === "weekly" ? 3 : 7;
+  const payday = m.pay.cadence === "irregular" || on < addDays(m.today, -55) ? undefined
+    : paydaysBetween(addDays(on, -near), addDays(on, near + 1), m.pay).filter((d) => !m.answered.has(d)).sort((a, b) => Math.abs(daysBetween(a, on)) - Math.abs(daysBetween(b, on)))[0];
+  return recordPay(m, form, cents, on, payday ?? null, "Pay");
+};
+
+export const editPay: Action = async (_, form) => {
+  const { db, today, openedOn } = await loadMoney("/reports");
+  const input = read(z.object({ id, amount: positive, day }), form);
+  if (!input.success) return { error: "Check the amount and day." };
+  if (input.data.day > today || input.data.day < openedOn) return { error: `Choose a day from ${shortDay(openedOn)} to today.` };
+  const { error } = await db.from("transactions").update({ delta_cents: input.data.amount, occurred_on: input.data.day }).eq("id", input.data.id).eq("kind", "income");
   return saved(error);
 };
 
 // Spending ------------------------------------------------------------------
 
+/** How a cost is split, from the "Share this cost" fields. The same for spending and for bills. */
+function readShare(form: FormData, cents: number) {
+  if (!form.get("shared")) return { share: cents, whole: null, split: null, paidAll: false };
+  const people = z.coerce.number().int().min(2).max(50).safeParse(form.get("people"));
+  if (!people.success) return { error: "Enter how many people share this, counting you. It should be 2 or more." };
+  if (form.get("paid") !== "me" && form.get("paid") !== "other") return { error: "Say who pays, so your bank balance stays right." };
+  const { share } = shareOf(cents, people.data);
+  if (share === 0) return { error: "That’s too little to share between so many." };
+  return { share, whole: cents, split: people.data, paidAll: form.get("paid") === "me" };
+}
+
+/** Saves a payment, what it lent to others, and its receipt. */
+async function savePayment(m: Money, form: FormData, payment: string | null, title: string, cents: number, budget: string | null, on: Day): Promise<{ error?: { code?: string } | null; problem?: string; share: number }> {
+  const split = readShare(form, cents);
+  if (split.error !== undefined) return { problem: split.error, share: 0 };
+  const old = payment ? (await m.db.from("transactions").select("receipt_path").eq("id", payment).maybeSingle()).data?.receipt_path : null;
+  const receipt = await storeReceipt(m.db, m.member.user_id, form.get("receipt"));
+  if (receipt.error) return { problem: receipt.error, share: 0 };
+  const { error } = await m.db.rpc("save_spending", { payment, title, share: split.share, budget, on_day: on, whole: split.whole, split: split.split, paid_all: split.paidAll, receipt: receipt.path });
+  if (error) await deleteReceipt(m.db, receipt.path);
+  else if (receipt.path) await deleteReceipt(m.db, old); // the new file takes the old one's place
+  return { error, share: split.share };
+}
+
 export const addSpending: Action = async (_, form) => {
-  const { db, today, openedOn, recent } = await loadMoney("/spending");
+  const m = await loadMoney("/spending");
+  const { today, openedOn, recent } = m;
   const item = parseQuickAdd(String(form.get("text") ?? ""));
   if (!item) return { error: "Write what it was and how much, like coffee 4.50." };
   const input = read(z.object({ category: optionalId.optional(), day: day.optional() }), form);
@@ -109,18 +193,43 @@ export const addSpending: Action = async (_, form) => {
   if (on > today || on < openedOn) return { error: `Choose a day from ${shortDay(openedOn)} to today. Earlier spending is already in your starting balance.` };
   // Nothing chosen: use the budget this was filed under last time.
   const category = input.data.category ?? recent.find((t) => t.kind === "spending" && t.category_id && t.label.toLowerCase() === item.label.toLowerCase())?.category_id ?? null;
-  const { error } = await db.from("transactions").insert({ kind: "spending", delta_cents: -item.cents, label: item.label, category_id: category, occurred_on: on });
-  return saved(error, `${item.label}, ${euro(item.cents)}, added.`);
+  const result = await savePayment(m, form, null, item.label, item.cents, category, on);
+  if (result.problem) return { error: result.problem };
+  return saved(result.error ?? null, result.share === item.cents ? `${item.label}, ${euro(item.cents)}, added.` : `${item.label} added. Your share is ${euro(result.share)} of ${euro(item.cents)}.`);
 };
 
 export const editSpending: Action = async (_, form) => {
-  const { db, today, openedOn } = await loadMoney("/spending");
+  const m = await loadMoney("/spending");
+  const { today, openedOn } = m;
   const input = read(z.object({ id, label: name(120), amount: positive, category: optionalId, day }), form);
   if (!input.success) return { error: "Check the name, amount and day." };
   const { label, amount: cents, category, day: on } = input.data;
   if (on > today || on < openedOn) return { error: `Choose a day from ${shortDay(openedOn)} to today.` };
-  const { error } = await db.from("transactions").update({ label, delta_cents: -cents, category_id: category, occurred_on: on }).eq("id", input.data.id).eq("kind", "spending");
+  const result = await savePayment(m, form, input.data.id, label, cents, category, on);
+  if (result.problem) return { error: result.problem };
+  if (result.error?.code === "P0001") return { error: "You’ve been paid back more than this would leave owing. Undo a repayment first." };
+  return saved(result.error ?? null);
+};
+
+export const removeReceipt: Action = async (_, form) => {
+  const { db } = await requireMember("/spending");
+  const input = read(z.object({ id }), form);
+  if (!input.success) return failed;
+  const { data } = await db.from("transactions").select("receipt_path").eq("id", input.data.id).maybeSingle();
+  const { error } = await db.from("transactions").update({ receipt_path: null }).eq("id", input.data.id).eq("kind", "spending");
+  if (!error) await deleteReceipt(db, data?.receipt_path);
   return saved(error);
+};
+
+/** Money coming back from the people a shared cost was paid for. It isn't income. */
+export const recordRepayment: Action = async (_, form) => {
+  const { db, owed, today } = await loadMoney("/spending");
+  const input = read(z.object({ id, amount: positive }), form);
+  const cost = input.success && owed.find((o) => o.shared_id === input.data.id);
+  if (!input.success || !cost) return { error: "Enter an amount, like 25." };
+  if (input.data.amount > cost.owed_cents) return { error: `Only ${euro(cost.owed_cents)} is still owed on this.` };
+  const { error } = await db.from("transactions").insert({ kind: "repaid", delta_cents: input.data.amount, label: cost.label, shared_id: cost.shared_id, occurred_on: today });
+  return saved(error, `${euro(input.data.amount)} back in the bank.`);
 };
 
 export async function setCategory(payment: string, category: string): Promise<MoneyState> {
@@ -131,12 +240,15 @@ export async function setCategory(payment: string, category: string): Promise<Mo
   return saved(error);
 }
 
-/** Deletes a payment, or undoes a bill, debt, goal or pay entry. The starting balance stays. */
+/** Deletes a payment, or undoes a bill, debt, goal, savings, repayment or pay entry. The starting balance stays. */
 export const removeMovement: Action = async (_, form) => {
   const { db } = await requireMember("/");
   const input = read(z.object({ id }), form);
   if (!input.success) return failed;
-  const { error } = await db.from("transactions").delete().eq("id", input.data.id).neq("kind", "opening");
+  const { data } = await db.from("transactions").select("receipt_path").eq("id", input.data.id).maybeSingle();
+  // What was lent goes with the shared payment it belongs to, never on its own.
+  const { error } = await db.from("transactions").delete().eq("id", input.data.id).neq("kind", "opening").neq("kind", "lent");
+  if (!error) await deleteReceipt(db, data?.receipt_path);
   return saved(error);
 };
 
@@ -144,9 +256,9 @@ export const removeMovement: Action = async (_, form) => {
 
 export const saveBudget: Action = async (_, form) => {
   const { db, budgets } = await loadMoney("/budgets");
-  const input = read(z.object({ id: optionalId, name: name(40), amount: optionalAmount, icon }), form);
-  if (!input.success) return { error: "Give it a name and a weekly amount, like 80." };
-  const row = { name: input.data.name, weekly_limit_cents: input.data.amount, icon: input.data.icon };
+  const input = read(z.object({ id: optionalId, name: name(40), amount: optionalAmount, period: z.enum(["monthly", "yearly"]), icon }), form);
+  if (!input.success) return { error: "Give it a name and an amount, like 300." };
+  const row = { name: input.data.name, limit_cents: input.data.amount, period: input.data.period, icon: input.data.icon };
   const { error } = input.data.id
     ? await db.from("categories").update(row).eq("id", input.data.id)
     : await db.from("categories").insert({ ...row, color: freshColor(budgets), position: budgets.length + 1 });
@@ -155,21 +267,22 @@ export const saveBudget: Action = async (_, form) => {
 };
 
 export const moveBudget: Action = async (_, form) => {
-  const { db, budgets, week } = await loadMoney("/budgets");
+  const { db, budgets, month, year } = await loadMoney("/budgets");
   const input = read(z.object({ from: id, to: id, amount: positive }), form);
   if (!input.success || input.data.from === input.data.to) return { error: "Choose two different budgets and an amount." };
   const from = budgets.find((b) => b.id === input.data.from), to = budgets.find((b) => b.id === input.data.to);
-  if (!from || !to) return failed;
+  if (!from || !to || from.period !== to.period) return failed;
+  const yearly = from.period === "yearly";
   const free = Math.max(0, from.limitCents - from.spentCents);
   if (input.data.amount > free) return { error: `${from.name} has ${euro(free)} left to move.` };
-  const { error } = await db.from("budget_moves").insert({ week_start: week, from_category: from.id, to_category: to.id, amount_cents: input.data.amount });
-  return saved(error, `${euro(input.data.amount)} moved to ${to.name}, for this week.`);
+  const { error } = await db.from("budget_moves").insert({ period_start: yearly ? year : month, from_category: from.id, to_category: to.id, amount_cents: input.data.amount });
+  return saved(error, `${euro(input.data.amount)} moved to ${to.name}, for this ${yearly ? "year" : "month"}.`);
 };
 
 // Bills ---------------------------------------------------------------------
 
 export const saveBill: Action = async (_, form) => {
-  const { db, bills, today } = await loadMoney("/bills");
+  const { db, bills, savings, today } = await loadMoney("/bills");
   const input = read(z.object({ id: optionalId, name: name(60), amount: positive, cadence: z.enum(["weekly", "monthly", "yearly"]), due: day, icon }), form);
   if (!input.success) return { error: "Check the name, amount and next due date." };
   const { id: billId, due } = input.data;
@@ -179,7 +292,12 @@ export const saveBill: Action = async (_, form) => {
   if (existing?.lastDue && due <= existing.lastDue) return { error: `You’ve paid this up to ${shortDay(existing.lastDue)}. Undo that payment first.` };
   // Keep the original first date when the due date hasn't moved, so a bill on the 31st stays on the 31st.
   const first_due = existing && due === existing.next && input.data.cadence === existing.cadence ? existing.firstDue : due;
-  const row = { name: input.data.name, amount_cents: input.data.amount, cadence: input.data.cadence, first_due, icon: input.data.icon };
+  const split = readShare(form, input.data.amount);
+  if (split.error !== undefined) return { error: split.error };
+  const row = {
+    name: input.data.name, amount_cents: split.share, total_cents: split.whole, people: split.split, pays_all: split.paidAll, cadence: input.data.cadence, first_due, icon: input.data.icon,
+    savings_id: savings.find((s) => s.id === form.get("savings"))?.id ?? null,
+  };
   const { error } = billId ? await db.from("bills").update(row).eq("id", billId) : await db.from("bills").insert({ ...row, color: freshColor(bills) });
   return saved(error);
 };
@@ -189,8 +307,38 @@ export const payBill: Action = async (_, form) => {
   const bill = bills.find((b) => b.id === form.get("id"));
   // The date was sent with the page, so an old tab can't pay next month by mistake.
   if (!bill || bill.next !== form.get("due")) return { error: "This changed since you opened the page. Check it and try again." };
-  const { error } = await db.from("transactions").insert({ kind: "bill", delta_cents: -bill.cents, label: bill.name, bill_id: bill.id, due_on: bill.next, occurred_on: today });
+  // Paying for everyone: this person's share is the bill, and the rest is owed to them. Both rows are saved, or neither.
+  const payment = randomUUID(), lent = bill.cents - bill.shareCents;
+  const rows: Record<string, unknown>[] = [{ id: payment, kind: "bill", delta_cents: -bill.shareCents, label: bill.name, bill_id: bill.id, due_on: bill.next, total_cents: bill.totalCents, people: bill.people, occurred_on: today }];
+  if (lent) rows.push({ id: randomUUID(), kind: "lent", delta_cents: -lent, label: bill.name, shared_id: payment, occurred_on: today });
+  const { error } = await db.from("transactions").insert(rows);
   return saved(error);
+};
+
+// Savings accounts ----------------------------------------------------------
+
+export const saveSavings: Action = async (_, form) => {
+  const { db, savings } = await loadMoney("/bills");
+  const input = read(z.object({ id: optionalId, name: name(60) }), form), holds = parseBalance(form.get("balance"));
+  if (!input.success || holds === null) return { error: "Give it a name, and what’s in it now as a number, like 400." };
+  const now = savings.find((s) => s.id === input.data.id);
+  // Transfers stay as recorded. Interest or a correction changes what it started with.
+  const row = { name: input.data.name, start_cents: holds - (now ? now.inCents - now.outCents : 0) };
+  const { error } = input.data.id ? await db.from("savings").update(row).eq("id", input.data.id) : await db.from("savings").insert(row);
+  return saved(error);
+};
+
+/** Moves money between a person's own accounts. It is never income or spending. */
+export const moveSavings: Action = async (_, form) => {
+  const { db, savings, today, openedOn } = await loadMoney("/bills");
+  const input = read(z.object({ id, amount: positive, way: z.enum(["in", "out"]), day }), form);
+  const account = input.success && savings.find((s) => s.id === input.data.id);
+  if (!input.success || !account) return { error: "Enter an amount, like 100, and the day you moved it." };
+  const { amount: cents, way, day: on } = input.data;
+  if (on > today || on < openedOn) return { error: `Choose a day from ${shortDay(openedOn)} to today.` };
+  if (way === "out" && cents > account.balanceCents) return { error: `There is ${euro(account.balanceCents)} in ${account.name}.` };
+  const { error } = await db.from("transactions").insert({ kind: "savings", delta_cents: way === "out" ? cents : -cents, label: account.name, savings_id: account.id, occurred_on: on });
+  return saved(error, way === "out" ? `${euro(cents)} back in the bank.` : `${euro(cents)} moved to ${account.name}.`);
 };
 
 // Goals ---------------------------------------------------------------------
@@ -253,20 +401,20 @@ export const payDebt: Action = async (_, form) => {
 
 // Shared --------------------------------------------------------------------
 
-const weeklyColumn = { categories: "weekly_limit_cents", goals: "weekly_cents" } as const;
+const amountColumn = { categories: "limit_cents", goals: "weekly_cents" } as const;
 
-/** Sets the weekly amount of a budget or goal. Sends the new amount, not a step, so a repeat does no harm. */
-export async function setWeekly(table: keyof typeof weeklyColumn, row: string, cents: number): Promise<MoneyState> {
+/** Sets a budget's limit, or what goes into a goal each week. Sends the new amount, not a step, so a repeat does no harm. */
+export async function setAmount(table: keyof typeof amountColumn, row: string, cents: number): Promise<MoneyState> {
   const { db } = await requireMember("/");
   const input = z.object({ table: z.enum(["categories", "goals"]), row: id, cents: z.number().int().min(0).max(100_000_000) }).safeParse({ table, row, cents });
   if (!input.success) return failed;
-  const { error } = await db.from(input.data.table).update({ [weeklyColumn[input.data.table]]: input.data.cents }).eq("id", input.data.row);
+  const { error } = await db.from(input.data.table).update({ [amountColumn[input.data.table]]: input.data.cents }).eq("id", input.data.row);
   return saved(error);
 }
 
 export const removeItem: Action = async (_, form) => {
   const { db } = await requireMember("/");
-  const input = read(z.object({ table: z.enum(["categories", "bills", "goals", "debts"]), id }), form);
+  const input = read(z.object({ table: z.enum(["categories", "bills", "goals", "debts", "savings"]), id }), form);
   if (!input.success) return failed;
   const { error } = await db.from(input.data.table).delete().eq("id", input.data.id);
   return saved(error);

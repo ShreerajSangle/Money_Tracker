@@ -10,6 +10,7 @@ import { Amount } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
 import { PaySettings } from "@/components/pay-settings";
 import { requireMember } from "@/lib/access";
+import { paydayAfter, todayIn } from "@/lib/money/dates";
 import { amountText, euro } from "@/lib/money/format";
 
 export const metadata = { title: "Account" };
@@ -18,7 +19,7 @@ export default async function Page() {
   const { db, member } = await requireMember("/account");
   const [{ data }, settings, balance] = await Promise.all([
     db.auth.mfa.listFactors(),
-    db.from("settings").select("payday_weekday, typical_pay_cents, cushion_cents").maybeSingle(),
+    db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, time_zone, typical_pay_cents, cushion_cents").maybeSingle(),
     db.from("bank_balance").select("balance_cents").maybeSingle(),
   ]);
   if (settings.error || balance.error) throw new Error("Could not load your settings");
@@ -26,7 +27,7 @@ export default async function Page() {
   const count = data?.totp.length ?? 0;
   return (
     <>
-      <PageHead title={`Hello, ${member.display_name}.`} remark={count < 2 ? "Add a spare key." : "All locked up."} />
+      <PageHead today={pay ? todayIn(pay.time_zone) : undefined} title={`Hello, ${member.display_name}.`} remark={count < 2 ? "Add a spare key." : "All locked up."} />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card title="Authenticators" icon={KeyRound} badge={<Badge good={count > 1}>{count} connected</Badge>}>
           <p className="mb-2 text-soft">
@@ -38,7 +39,7 @@ export default async function Page() {
           <>
             <Card title="Pay and cushion" icon={Banknote}>
               <ActionForm action={saveSettings} submit="Save" key={JSON.stringify(pay)}>
-                <PaySettings payday={pay.payday_weekday} typical={amountText(pay.typical_pay_cents)} cushion={amountText(pay.cushion_cents)} />
+                <PaySettings cadence={pay.pay_cadence} payday={pay.payday_weekday} next={paydayAfter(todayIn(pay.time_zone), { cadence: pay.pay_cadence, anchor: pay.pay_anchor })} typical={amountText(pay.typical_pay_cents)} cushion={amountText(pay.cushion_cents)} />
               </ActionForm>
             </Card>
             <Card title="Match your bank" icon={Landmark}>

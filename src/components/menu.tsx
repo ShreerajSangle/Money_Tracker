@@ -6,13 +6,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { toggleTheme } from "@/app/actions/theme";
 import { Sheet } from "./action-form";
-import { QuickAdd, type Choice } from "./money-fields";
+import { AddEither, type Account, type AddDetails } from "./money-fields";
 import { places } from "./places";
 import { Coin } from "./water";
 
 const extra = "small flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-2xl text-soft hover:text-ink active:bg-well aria-[current=page]:bg-raised aria-[current=page]:text-ink";
 const onPhoneBar: readonly string[] = ["/", "/spending", "/budgets"];
-const slot = "small relative flex min-h-14 w-full flex-col items-center justify-center gap-1 rounded-2xl px-1 font-medium active:bg-well md:min-h-16";
+const slot = "small relative flex min-h-14 w-full flex-col items-center justify-center gap-1 rounded-2xl px-1 font-medium active:bg-well max-[20rem]:px-0 max-[20rem]:text-[0.625rem] md:min-h-16";
 
 function Place({ href, label, icon: Icon, here }: { href: string; label: string; icon: LucideIcon; here: boolean }) {
   const still = useReducedMotion();
@@ -29,7 +29,7 @@ function Place({ href, label, icon: Icon, here }: { href: string; label: string;
   );
 }
 
-export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add: { choices: Choice[]; today: string; since: string } | null }) {
+export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add: (AddDetails & { savings: Account[] }) | null }) {
   const path = usePathname();
   const elsewhere = [...places.filter((p) => !onPhoneBar.includes(p.href)), { href: "/account", label: "Account", icon: User }, ...(owner ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : [])];
   const inMore = elsewhere.some((p) => p.href === path);
@@ -53,8 +53,8 @@ export function Menu({ owner, dark, add }: { owner: boolean; dark: boolean; add:
         {places.slice(0, 2).map((p) => <li key={p.href} className="relative"><Place {...p} here={path === p.href} /></li>)}
         <li className="grid place-items-center">
           {add ? (
-            <Sheet title="Add spending" label="Add spending" className="grid size-14 cursor-pointer place-items-center rounded-full bg-solid text-on-solid active:scale-95" trigger={<Plus aria-hidden size={26} />}>
-              <QuickAdd {...add} />
+            <Sheet title="Add" label="Add spending or pay" className="grid size-14 cursor-pointer place-items-center rounded-full bg-solid text-on-solid active:scale-95" trigger={<Plus aria-hidden size={26} />}>
+              <AddEither {...add} />
             </Sheet>
           ) : <Link href="/start" aria-label="Set up" className="grid size-14 place-items-center rounded-full bg-solid text-on-solid"><Plus aria-hidden size={26} /></Link>}
         </li>

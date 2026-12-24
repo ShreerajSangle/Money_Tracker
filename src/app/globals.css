@@ -101,6 +101,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 @layer components {
 /* Large text tightens, small text opens up slightly. */
 h1, h2, h3 { text-wrap: balance; }
+dd { white-space: nowrap; } /* a minus sign stays with its amount */
 .display { font-size: 2rem; line-height: 1.08; letter-spacing: -0.03em; font-weight: 650; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
 .remark { font-family: var(--font-serif); font-style: italic; font-weight: 400; font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.02em; color: var(--remark); }
 @media (min-width: 60rem) { .display { font-size: 2.6rem; } .remark { font-size: 2.3rem; } }
@@ -140,6 +141,8 @@ h1, h2, h3 { text-wrap: balance; }
 .field:disabled { background-color: var(--well); color: var(--ink-soft); cursor: not-allowed; }
 select.field { appearance: none; padding-right: 2.25rem; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%); background-size: 0.35rem 0.35rem; background-position: right 1.2rem center, right 0.85rem center; background-repeat: no-repeat; }
 :is(.card-burgundy, .card-midnight, .card-umber, .card-moss) .field { color-scheme: dark; background-color: transparent; border-color: var(--deep-soft); }
+.file-field { padding: 0.375rem; font-size: 0.9375rem; }
+.file-field::file-selector-button { min-height: 2rem; margin-right: 0.75rem; border: 0; border-radius: 0.625rem; padding: 0 0.75rem; background: var(--well); color: var(--ink); font: inherit; cursor: pointer; }
 .slider { width: 100%; height: 2.75rem; accent-color: var(--solid); cursor: pointer; }
 
 /* A round tick, 28px to look at and 44px to press. */
@@ -150,7 +153,7 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
 @media (hover: hover) { .tick:hover > span { border-color: var(--ink); color: var(--ink); } .tick:active:hover > span { color: var(--deep-ink); } }
 
 .chip { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.4rem; border-radius: 999px; padding: 0 0.875rem; background: var(--well); color: var(--ink); cursor: pointer; white-space: nowrap; }
-.chip:has(:checked), .chip[aria-current="true"] { background: var(--solid); color: var(--on-solid); }
+.chip:has(:checked), .chip[aria-current="true"], .chip[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); }
 .chip:has(:focus-visible) { outline: 3px solid var(--remark); outline-offset: 2px; }
 .chip:has(:disabled) { color: var(--ink-soft); cursor: not-allowed; }
 

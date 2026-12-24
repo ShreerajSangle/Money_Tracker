@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "typecheck": "next typegen && tsc --noEmit",
-    "test:e2e": "next build && { node tests/e2e/login.mjs & login=$!; E2E_PORT=3178 node tests/e2e/money.mjs && wait $login; }"
+    "demo": "next build && node tests/e2e/demo.mjs",
+    "test:e2e": "next build && { node tests/e2e/login.mjs & login=$!; E2E_PORT=3179 node tests/e2e/months.mjs & months=$!; E2E_PORT=3178 node tests/e2e/money.mjs && wait $login && wait $months; }"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { addDays, addMonths, daysBetween, paydaysIn, todayIn, weekday, weekStart } from "@/lib/money/dates";
+import { addDays, addMonths, daysBetween, MONDAY, paydayAfter, paydaysBetween, paydaysIn, todayIn, weekday, weekStart, type PaySchedule } from "@/lib/money/dates";
 import { toCsv } from "@/lib/money/csv";
 import { euro, euroRound } from "@/lib/money/format";
 import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
-import { duesBefore, forecast, goalStillToFund, heldFor, history, nextDue, payOff, paydaysToGoal, safeToSpend, type Repeating } from "@/lib/money/plan";
+import { afterSavings, duesBefore, forecast, goalStillToFund, heldFor, history, nextDue, pace, payOff, paydaysToGoal, safeToSpend, shareOf, type Repeating } from "@/lib/money/plan";
 
-const FRI = 5;
+const FRI: PaySchedule = { cadence: "weekly", anchor: "2026-01-09" };
 const bill = (over: Partial<Repeating> = {}): Repeating => ({ id: "b", name: "Internet", cents: 4000, cadence: "monthly", firstDue: "2026-12-28", lastDue: null, ...over });
 
 describe("calendar", () => {
@@ -23,12 +23,23 @@ describe("calendar", () => {
   });
   it("finds paydays", () => {
     expect(weekday("2026-12-25")).toBe(5);
-    expect(weekStart("2026-12-24", FRI)).toBe("2026-12-18");
-    expect(weekStart("2026-12-25", FRI)).toBe("2026-12-25");
+    expect(weekStart("2026-12-24", 5)).toBe("2026-12-18");
+    expect(weekStart("2026-12-25", 5)).toBe("2026-12-25");
     expect(paydaysIn("2026-11-28", "2026-12-28", FRI)).toBe(4);
     expect(paydaysIn("2026-10-02", "2026-11-02", FRI)).toBe(5);
     expect(paydaysIn("2026-12-25", "2026-12-25", FRI)).toBe(0);
     expect(paydaysIn("2026-12-25", "2026-12-26", FRI)).toBe(1);
+  });
+  it("finds paydays for every schedule, before and after the known one", () => {
+    const two: PaySchedule = { cadence: "fortnightly", anchor: "2026-12-18" };
+    expect(paydaysBetween("2026-11-20", "2027-01-15", two)).toEqual(["2026-11-20", "2026-12-04", "2026-12-18", "2027-01-01"]);
+    expect(paydayAfter("2026-12-18", two)).toBe("2027-01-01");
+    expect(paydaysBetween("2026-10-01", "2027-01-31", { cadence: "four-weekly", anchor: "2026-12-18" })).toEqual(["2026-10-23", "2026-11-20", "2026-12-18", "2027-01-15"]);
+    const last: PaySchedule = { cadence: "monthly", anchor: "2026-12-31" };
+    expect(paydaysBetween("2026-11-01", "2027-04-01", last)).toEqual(["2026-11-30", "2026-12-31", "2027-01-31", "2027-02-28", "2027-03-31"]);
+    expect(paydayAfter("2027-02-28", last)).toBe("2027-03-31");
+    expect(paydayAfter("2027-02-27", last)).toBe("2027-02-28");
+    expect(paydayAfter("2026-12-24", { cadence: "irregular", anchor: MONDAY })).toBe("2026-12-28");
   });
 });
 
@@ -69,8 +80,62 @@ describe("bills", () => {
   });
 });
 
+describe("other pay schedules", () => {
+  it("holds a monthly bill in full from the one payday before it", () => {
+    const pay: PaySchedule = { cadence: "monthly", anchor: "2026-11-30" };
+    expect(heldFor(bill(), "2026-11-29", pay)).toBe(0);
+    expect(heldFor(bill(), "2026-11-30", pay)).toBe(4000);
+    // Every weekly bill before the next payday on the 30th, since nothing else comes in.
+    expect(heldFor(bill({ cadence: "weekly", firstDue: "2026-12-02", cents: 1000 }), "2026-12-01", pay)).toBe(4000);
+  });
+  it("splits a bill over two fortnightly paydays", () => {
+    const pay: PaySchedule = { cadence: "fortnightly", anchor: "2026-12-04" };
+    expect(["2026-12-04", "2026-12-18"].map((d) => heldFor(bill(), d, pay))).toEqual([2000, 4000]);
+  });
+});
+
+describe("savings", () => {
+  const rent = { cents: 38000, day: "2027-01-02", savingsId: "s" }, phone = { cents: 2000, day: "2026-12-30", savingsId: null };
+  it("counts savings towards the bills kept there, and no others", () => {
+    expect(afterSavings([rent, phone], new Map([["s", 30000]])).map((x) => x.cents)).toEqual([2000, 8000]);
+    expect(afterSavings([rent], new Map([["s", 50000]]))[0].cents).toBe(0);
+    expect(afterSavings([rent], new Map([["s", -500]]))[0].cents).toBe(38000);
+  });
+  it("uses the same savings only once, for the earliest first", () => {
+    const again = { ...rent, day: "2027-02-02" };
+    expect(afterSavings([again, rent], new Map([["s", 50000]])).map((x) => [x.day, x.cents])).toEqual([["2027-01-02", 0], ["2027-02-02", 26000]]);
+  });
+  it("moving rent money either way leaves what is safe to spend alone", () => {
+    const safe = (bank: number, saved: number) => safeToSpend({ balanceCents: bank, cushionCents: 0, debts: [], goalsCents: 0, today: "2026-12-26", nextPayday: "2027-01-01",
+      bills: afterSavings([rent], new Map([["s", saved]])).map((x) => ({ name: "Rent", cents: x.cents, due: x.day })) }).safeCents;
+    expect([safe(60000, 0), safe(50000, 10000), safe(22000, 38000), safe(60000, 0)]).toEqual([22000, 22000, 22000, 22000]);
+    expect(safe(20000, 40000)).toBe(20000); // the €20 beyond the rent is saved, not spendable
+  });
+});
+
+describe("shared costs", () => {
+  it("splits to the cent, and never loses one", () => {
+    expect(shareOf(10000, 4)).toEqual({ share: 2500, rest: 7500 });
+    expect(shareOf(10001, 3)).toEqual({ share: 3334, rest: 6667 });
+    for (let people = 2; people <= 50; people++) { const { share, rest } = shareOf(9999, people); expect(share + rest).toBe(9999); }
+  });
+});
+
+describe("pace", () => {
+  it("matches the weekly card it came from", () => {
+    // €72.81 after five of seven days is €101.93 by the end.
+    expect(pace({ limitCents: 22500, spentCents: 7281, start: "2026-12-20", end: "2026-12-27", today: "2026-12-24", openedOn: "2026-10-01" })).toMatchObject({ gone: 5, days: 7, endCents: 10193 });
+  });
+  it("follows a month and a year, counting only recorded days", () => {
+    const month = pace({ limitCents: 31000, spentCents: 12000, start: "2026-12-01", end: "2027-01-01", today: "2026-12-10", openedOn: "2026-01-01" });
+    expect([month.endCents, month.planOn("2026-12-10")]).toEqual([37200, 10000]);
+    expect(pace({ limitCents: 31000, spentCents: 1000, start: "2026-12-01", end: "2027-01-01", today: "2026-12-30", openedOn: "2026-12-21" }).endCents).toBe(1100);
+    expect(pace({ limitCents: 120000, spentCents: 36600, start: "2028-01-01", end: "2029-01-01", today: "2028-12-31", openedOn: "2026-01-01" })).toMatchObject({ days: 366, left: 0, endCents: 36600 });
+  });
+});
+
 describe("safe to spend", () => {
-  const base = { cushionCents: 0, bills: [], debts: [], goalsCents: 0, today: "2026-12-19", payday: FRI };
+  const base = { cushionCents: 0, bills: [], debts: [], goalsCents: 0, today: "2026-12-19", nextPayday: "2026-12-25" };
   const held = (name: string, cents: number, due = "2026-12-28") => ({ name, cents, due });
 
   it("matches the plan’s example: €270, or €45 a day", () => {
@@ -89,7 +154,7 @@ describe("safe to spend", () => {
     expect(safeToSpend({ ...base, balanceCents: -100 }).cause).toBe("your balance");
   });
   it("counts seven days on payday itself", () => {
-    expect(safeToSpend({ ...base, balanceCents: 7000, today: "2026-12-25" })).toMatchObject({ days: 7, perDayCents: 1000, nextPayday: "2027-01-01" });
+    expect(safeToSpend({ ...base, balanceCents: 7000, today: "2026-12-25", nextPayday: paydayAfter("2026-12-25", FRI) })).toMatchObject({ days: 7, perDayCents: 1000, nextPayday: "2027-01-01" });
   });
 });
 
@@ -108,6 +173,7 @@ describe("looking ahead", () => {
     expect(goalStillToFund({ ...g, savedThisWeekCents: -5000 })).toBe(4000);
     expect(goalStillToFund({ ...g, savedCents: 89000 })).toBe(1000);
     expect(goalStillToFund({ ...g, savedCents: 95000 })).toBe(0);
+    expect(goalStillToFund({ ...g, savedThisWeekCents: 1500 }, 4)).toBe(2500 + 12000); // paid monthly: three more weeks to cover
     expect(paydaysToGoal(36000, 4000)).toBe(9);
     expect(paydaysToGoal(36000, 0)).toBeNull();
   });
@@ -141,7 +207,7 @@ describe("typing", () => {
     expect([euro(4500), euro(450), euro(-124150), euroRound(58950), euroRound(-150)]).toEqual(["€45", "€4.50", "−€1,241.50", "€589", "−€2"]);
   });
   it("writes a spreadsheet file that can’t run formulas", () => {
-    const row = { id: "1", kind: "spending" as const, delta_cents: -450, label: '=HYPERLINK("x")', category_id: "f", occurred_on: "2026-12-24", bill_id: null, goal_id: null, debt_id: null, due_on: null, payday_on: null };
-    expect(toCsv([row], () => "Food").split("\r\n")[1]).toBe(`2026-12-24,"'=HYPERLINK(""x"")",spending,"Food",-4.50`);
+    const row = { id: "1", kind: "spending" as const, delta_cents: -450, label: '=HYPERLINK("x")', category_id: "f", occurred_on: "2026-12-24", bill_id: null, goal_id: null, debt_id: null, due_on: null, payday_on: null, savings_id: null, shared_id: null, total_cents: 1800, people: 4, receipt_path: null };
+    expect(toCsv([row], () => "Food").split("\r\n")[1]).toBe(`2026-12-24,"'=HYPERLINK(""x"")",spending,"Food",-4.50,18.00,4`);
   });
 });

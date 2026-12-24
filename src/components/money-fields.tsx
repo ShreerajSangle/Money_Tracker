@@ -2,14 +2,18 @@
 
 import { Check, Minus, Pencil, Plus, Trash2 } from "lucide-react";
 import { startTransition, useId, useOptimistic, useState, type ReactNode } from "react";
-import { addSpending, payBill, payDebt, removeItem, removeMovement, setCategory, setWeekly } from "@/app/actions/money";
+import { addPay, addSpending, payBill, payDebt, removeItem, removeMovement, setAmount, setCategory } from "@/app/actions/money";
 import { euro } from "@/lib/money/format";
+import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
 import { ActionForm, Sheet } from "./action-form";
 import { Field } from "./forms";
 import { iconNames } from "./icon-names";
 import { icons } from "./icons";
+import { ReceiptField } from "./receipt-field";
+import { ShareFields, type Shared } from "./share-fields";
 
 export type Choice = { id: string; name: string; icon: string; color: string };
+export type Account = { id: string; name: string };
 
 export function Amount(props: { label: string; name: string; hint?: string; defaultValue?: string; required?: boolean; placeholder?: string }) {
   return <Field inputMode="decimal" autoComplete="off" maxLength={14} {...props} />;
@@ -43,11 +47,60 @@ export function IconPicker({ value }: { value: string }) {
   );
 }
 
+/** An amount that may be split with other people. */
+export function SharedAmount({ defaultValue, now, lastPeople, kind }: { defaultValue?: string; now?: Shared; lastPeople: number | null; kind: "spending" | "bill" }) {
+  const [text, setText] = useState(defaultValue ?? "");
+  return (
+    <>
+      <Field label="Amount" name="amount" inputMode="decimal" autoComplete="off" maxLength={14} placeholder="40" defaultValue={defaultValue} onChange={(e) => setText(e.target.value)} hint={now ? "The full amount, before splitting." : undefined} required />
+      <ShareFields cents={parseAmount(text)} now={now} lastPeople={lastPeople} kind={kind} />
+    </>
+  );
+}
+
+/** Offered beside pay, but only to people who keep a savings account here. */
+export function SavingsPart({ savings }: { savings: Account[] }) {
+  if (savings.length === 0) return null;
+  return (
+    <>
+      <Amount label={savings.length > 1 ? "Move some to savings" : `Move some to ${savings[0].name}`} name="save" placeholder="0" hint="Optional. It’s a transfer, so it never counts as spending." />
+      {savings.length > 1 ? <Select label="Which account" name="account" options={savings.map((s) => [s.id, s.name])} /> : <input type="hidden" name="account" value={savings[0].id} />}
+    </>
+  );
+}
+
+export function AddPay({ savings, today, since }: { savings: Account[]; today: string; since: string }) {
+  return (
+    <ActionForm action={addPay} submit="Add pay">
+      <Amount label="What you received" name="amount" placeholder="450" required />
+      <Field label="Day it arrived" name="day" type="date" defaultValue={today} min={since} max={today} hint="It counts in the month of this day." required />
+      <Select label="What is it?" name="what" options={[["pay", "Pay"], ["other", "Other money in"]]} />
+      <SavingsPart savings={savings} />
+    </ActionForm>
+  );
+}
+
+export type AddDetails = { choices: Choice[]; today: string; since: string; lastPeople: number | null };
+
+/** The phone's middle button: spending first, since it's needed most, or pay. */
+export function AddEither({ savings, ...add }: AddDetails & { savings: Account[] }) {
+  const [pay, setPay] = useState(false);
+  return (
+    <>
+      <div className="mb-4 flex gap-1.5">
+        {[false, true].map((v) => <button key={String(v)} type="button" className="chip" aria-pressed={pay === v} onClick={() => setPay(v)}>{v ? "Pay" : "Spending"}</button>)}
+      </div>
+      {pay ? <AddPay savings={savings} today={add.today} since={add.since} /> : <QuickAdd {...add} />}
+    </>
+  );
+}
+
 /** "coffee 4.50", with a budget to file it under. */
-export function QuickAdd({ choices, today, since, compact = false }: { choices: Choice[]; today: string; since: string; compact?: boolean }) {
+export function QuickAdd({ choices, today, since, lastPeople, compact = false }: AddDetails & { compact?: boolean }) {
+  const [text, setText] = useState("");
   return (
     <ActionForm action={addSpending} submit={<><Plus aria-hidden size={18} />Add spending</>} className="grid gap-3">
-      <Field label="What did you buy?" name="text" placeholder="Like coffee 4.50" maxLength={140} autoComplete="off" enterKeyHint="done" required />
+      <Field label="What did you buy?" name="text" placeholder="Like coffee 4.50" maxLength={140} autoComplete="off" enterKeyHint="done" onChange={(e) => setText(e.target.value)} required />
       {choices.length > 0 && (
         <fieldset>
           <legend className="small mb-2 text-soft">Budget. Leave it and we use the one from last time.</legend>
@@ -59,7 +112,13 @@ export function QuickAdd({ choices, today, since, compact = false }: { choices: 
           </div>
         </fieldset>
       )}
-      {!compact && <Field label="Day" name="day" type="date" defaultValue={today} min={since} max={today} required />}
+      {!compact && (
+        <>
+          <Field label="Day" name="day" type="date" defaultValue={today} min={since} max={today} required />
+          <ShareFields cents={parseQuickAdd(text)?.cents ?? null} lastPeople={lastPeople} />
+          <ReceiptField />
+        </>
+      )}
     </ActionForm>
   );
 }
@@ -79,19 +138,19 @@ export function CategorySelect({ payment, value, label, choices }: { payment: st
   );
 }
 
-/** Minus and plus €5 on a weekly amount. */
-export function Stepper({ table, id, name, cents }: { table: "categories" | "goals"; id: string; name: string; cents: number }) {
+/** Minus and plus on an amount per week, month or year. */
+export function Stepper({ table, id, name, cents, per, step = 500 }: { table: "categories" | "goals"; id: string; name: string; cents: number; per: "week" | "month" | "year"; step?: number }) {
   const [shown, setShown] = useOptimistic(cents);
   const [failed, setFailed] = useState(false);
   const change = (by: number) => {
     const next = Math.max(0, shown + by);
-    startTransition(async () => { setShown(next); const result = await setWeekly(table, id, next); setFailed(!!result.error); });
+    startTransition(async () => { setShown(next); const result = await setAmount(table, id, next); setFailed(!!result.error); });
   };
   return (
     <div className="flex items-center">
-      <button type="button" className="icon-button" aria-label={`${name}: €5 less a week`} disabled={shown === 0} onClick={() => change(-500)}><Minus aria-hidden size={16} /></button>
+      <button type="button" className="icon-button" aria-label={`${name}: ${euro(step)} less a ${per}`} disabled={shown === 0} onClick={() => change(-step)}><Minus aria-hidden size={16} /></button>
       <span className={`min-w-14 text-center font-semibold ${failed ? "text-alert" : ""}`} aria-live="polite">{failed ? "Not saved" : euro(shown)}</span>
-      <button type="button" className="icon-button" aria-label={`${name}: €5 more a week`} onClick={() => change(500)}><Plus aria-hidden size={16} /></button>
+      <button type="button" className="icon-button" aria-label={`${name}: ${euro(step)} more a ${per}`} onClick={() => change(step)}><Plus aria-hidden size={16} /></button>
     </div>
   );
 }
@@ -108,7 +167,7 @@ export function RemoveMovement({ id, label, ask, children }: { id: string; label
   return <ActionForm action={removeMovement} hidden={{ id }} ask={ask} className="contents" buttonClass="icon-button" buttonLabel={label} submit={children ?? <Trash2 aria-hidden size={17} />} />;
 }
 
-export function EditSheet({ title, name, children, remove }: { title: string; name: string; children: ReactNode; remove?: { table: "categories" | "bills" | "goals" | "debts"; id: string; ask: string } }) {
+export function EditSheet({ title, name, children, remove }: { title: string; name: string; children: ReactNode; remove?: { table: "categories" | "bills" | "goals" | "debts" | "savings"; id: string; ask: string } }) {
   return (
     <Sheet title={title} trigger={<Pencil aria-hidden size={16} />} className="icon-button" label={`Edit ${name}`}>
       {children}

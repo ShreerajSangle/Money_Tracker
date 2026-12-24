@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { IdleLock } from "@/components/idle-lock";
 import { Menu } from "@/components/menu";
-import type { Choice } from "@/components/money-fields";
+import type { Account, Choice } from "@/components/money-fields";
 import { getAccess } from "@/lib/access";
 import { todayIn } from "@/lib/money/dates";
 
@@ -9,12 +9,18 @@ import { todayIn } from "@/lib/money/dates";
 async function addDetails() {
   const { db, step } = await getAccess();
   if (step !== "ok") return null;
-  const [opening, categories] = await Promise.all([
+  const [settings, opening, categories, savings, shared] = await Promise.all([
+    db.from("settings").select("time_zone").maybeSingle(),
     db.from("transactions").select("occurred_on").eq("kind", "opening").maybeSingle(),
     db.from("categories").select("id, name, icon, color").order("position").order("created_at"),
+    db.from("savings").select("id, name").order("created_at"),
+    db.from("transactions").select("people").gte("people", 2).order("occurred_on", { ascending: false }).limit(1).maybeSingle(),
   ]);
-  if (!opening.data) return null;
-  return { choices: (categories.data ?? []) as Choice[], today: todayIn("Europe/Dublin"), since: opening.data.occurred_on as string };
+  if (!settings.data || !opening.data) return null;
+  return {
+    choices: (categories.data ?? []) as Choice[], savings: (savings.data ?? []) as Account[], lastPeople: (shared.data?.people ?? null) as number | null,
+    today: todayIn(settings.data.time_zone), since: opening.data.occurred_on as string,
+  };
 }
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {

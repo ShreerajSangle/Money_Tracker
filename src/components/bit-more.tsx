@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { setWeekly } from "@/app/actions/money";
+import { setAmount } from "@/app/actions/money";
 import type { Day } from "@/lib/money/dates";
 import { addDays, addMonths } from "@/lib/money/dates";
 import { euro, euroRound, monthYear, plural } from "@/lib/money/format";
@@ -11,11 +11,11 @@ import { Compare } from "./charts";
 import { DotNumber } from "./dot-number";
 import { Select, Slide } from "./money-fields";
 
-export function SaveMore({ goals, nextPayday }: { goals: { id: string; name: string; leftCents: number; weeklyCents: number }[]; nextPayday: Day }) {
+export function SaveMore({ goals, from, step }: { from: Day; step: "payday" | "week"; goals: { id: string; name: string; leftCents: number; weeklyCents: number }[] }) {
   const [id, setId] = useState(goals[0].id);
   const goal = goals.find((g) => g.id === id) ?? goals[0];
   const now = paydaysToGoal(goal.leftCents, goal.weeklyCents);
-  const when = (n: number) => monthYear(addDays(nextPayday, 7 * (n - 1)));
+  const when = (n: number) => monthYear(addDays(from, 7 * (n - 1)));
   return (
     <div className="flex flex-1 flex-col gap-3">
       <Select label="Goal" value={goal.id} onChange={(e) => setId(e.target.value)} options={goals.map((g) => [g.id, g.name])} />
@@ -24,9 +24,9 @@ export function SaveMore({ goals, nextPayday }: { goals: { id: string; name: str
           const later = paydaysToGoal(goal.leftCents, goal.weeklyCents + extra)!;
           return (
             <>
-              <div className="order-first flex items-end gap-3"><DotNumber value={now === null ? String(later) : String(now - later)} className="h-11 shrink-0" /><p className="text-soft">{now === null ? "paydays to go," : "paydays sooner,"}<br />with {euro(extra)} more a week</p></div>
+              <div className="order-first flex items-end gap-3"><DotNumber value={now === null ? String(later) : String(now - later)} className="h-11 shrink-0" /><p className="text-soft">{now === null ? `${step}s to go,` : `${step}s sooner,`}<br />with {euro(extra)} more a week</p></div>
               <Compare color="var(--good)" rows={[{ name: "Now", text: now === null ? "Never, at €0 a week" : when(now), value: now ?? later * 2 }, { name: `With ${euro(extra)} more`, text: when(later), value: later }]} />
-              <ActionForm action={() => setWeekly("goals", goal.id, goal.weeklyCents + extra)} className="mt-auto grid gap-2" submit={`Save ${euro(goal.weeklyCents + extra)} a week`} />
+              <ActionForm action={() => setAmount("goals", goal.id, goal.weeklyCents + extra)} className="mt-auto grid gap-2" submit={`Save ${euro(goal.weeklyCents + extra)} a week`} />
             </>
           );
         }}

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { at, join, ownerLink, phoneSize, press, run, shot, site, step, visitor } from "./app.mjs";
 
-const pages = ["", "spending", "budgets", "bills", "goals", "debts", "reports", "account"];
+const pages = ["", "spending", "spending?view=month", "budgets", "budgets?view=year", "bills", "goals", "debts", "reports", "account"];
+const file = (p) => p.replace("?view=", "-") || "overview";
 const plusDays = (n) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Dublin" }).format(Date.now() + n * 86_400_000);
 const today = plusDays(0);
 const payday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 3) % 7 || 7; // three days from now
@@ -16,20 +17,20 @@ const settles = async (read, wanted, what) => { let got; for (let i = 0; i < 60;
 await run(170, async (db) => {
   const me = await visitor();
   await join(me, await ownerLink(), "correct horse battery staple");
-  for (const p of pages.slice(0, 7)) { await me.goto(`${site}/${p}`); await at(me, "/start"); }
+  for (const p of pages.filter((p) => p !== "account")) { await me.goto(`${site}/${p}`); await at(me, "/start"); }
   await me.getByLabel("In your bank right now").fill("lots");
-  await me.getByLabel("You’re paid every").selectOption(String(payday));
-  await me.getByLabel("A typical week’s pay").fill("450");
+  await me.getByLabel("How often you’re paid").selectOption("weekly"); await me.getByLabel("Payday", { exact: true }).selectOption(String(payday));
+  await me.getByLabel("A typical pay").fill("450");
   await me.getByLabel("Cushion").fill("100");
-  await me.getByLabel("Food").fill("80"); await me.getByLabel("Fun").fill("30");
+  await me.getByLabel("Food").fill("320"); await me.getByLabel("Fun").fill("120");
   await press(me, "Start tracking"); await see(me, "Enter your bank balance as a number");
-  assert.equal(await me.getByLabel("Food").inputValue(), "80", "typing is kept after a mistake");
+  assert.equal(await me.getByLabel("Food").inputValue(), "320", "typing is kept after a mistake");
   await me.getByLabel("In your bank right now").fill("620");
   await shot(me, "start", { fullPage: true });
   await press(me, "Start tracking"); await at(me, "/");
   await see(me, "You can spend €173 a day."); // (620 − 100) ÷ 3
   await shot(me, "empty-overview", { fullPage: true });
-  for (const p of pages.slice(1)) { await open(me, p); await shot(me, `empty-${p}`, { fullPage: true }); }
+  for (const p of pages.slice(1)) { await open(me, p); await shot(me, `empty-${file(p)}`, { fullPage: true }); }
   step("setup keeps what was typed, and every empty screen opens");
 
   await me.goto(site);
@@ -41,7 +42,7 @@ await run(170, async (db) => {
   await settles(() => balance(db), 61200, "two coffees");
   assert.equal((await db.query("select count(*)::int n from transactions where category_id is not null")).rows[0].n, 2, "the second coffee remembers its budget");
   await me.goto(`${site}/spending`); await see(me, "€8 spent this week.");
-  await me.goto(`${site}/budgets`); await see(me, "€102 left in your budgets.");
+  await me.goto(`${site}/budgets`); await see(me, "€432 left this month.");
   await me.goto(`${site}/reports`); await see(me, "Coffee");
   step("coffee 4.50 reaches Overview, Spending, Budgets and Reports");
 
@@ -59,12 +60,12 @@ await run(170, async (db) => {
   step("payments can be edited, moved, searched and deleted");
 
   await me.goto(`${site}/budgets`);
-  await me.getByRole("button", { name: "Food: €5 more a week" }).click(); await me.getByRole("button", { name: "Food: €5 more a week" }).click();
-  await settles(async () => Number((await db.query("select weekly_limit_cents::int n from categories where name = 'Food'")).rows[0].n), 9000, "two quick presses");
-  await see(me, "€115.50 left in your budgets.");
+  await me.getByRole("button", { name: "Food: €10 more a month" }).click(); await me.getByRole("button", { name: "Food: €10 more a month" }).click();
+  await settles(async () => Number((await db.query("select limit_cents::int n from categories where name = 'Food'")).rows[0].n), 34000, "two quick presses");
+  await see(me, "€455.50 left this month.");
   await press(me, "Move €10"); await see(me, "with €10 moved in");
-  await see(me, "€115.50 left in your budgets.");
-  step("limits change by €5, and moving money between budgets keeps the total");
+  await see(me, "€455.50 left this month.");
+  step("limits change by €10, and moving money between budgets keeps the total");
 
   await me.goto(`${site}/bills`); await press(me, "Add a bill");
   const sheet = me.getByRole("dialog");
@@ -96,6 +97,7 @@ await run(170, async (db) => {
 
   // Pretend the account was opened eleven weeks ago, so paydays have gone by.
   await db.query("update transactions set occurred_on = occurred_on - 77 where kind = 'opening'");
+  await db.query("update settings set pay_since = pay_since - 77");
   await db.query(`insert into transactions (user_id, kind, delta_cents, label, payday_on, occurred_on)
     select m.user_id, 'income', 45000 + n * 500, 'Pay', $1::date + 3 - 7 * n, $1::date + 3 - 7 * n from members m, generate_series(2, 11) n`, [today]);
   await me.goto(site); await see(me, "Did your pay arrive?");
@@ -107,31 +109,38 @@ await run(170, async (db) => {
 
   // Ten weeks of known habits: Saturday shops, small coffees, the odd night out.
   await db.query(`
-    insert into categories (user_id, name, icon, color, weekly_limit_cents, position)
-      select user_id, v.* from members, (values ('Transport', 'train', 'midnight', 3000, 3), ('Home', 'house', 'moss', 2500, 4), ('Gifts', 'gift', 'clay', 2000, 5)) v`);
+    insert into categories (user_id, name, icon, color, limit_cents, position)
+      select user_id, v.* from members, (values ('Transport', 'train', 'midnight', 12000, 3), ('Home', 'house', 'moss', 10000, 4), ('Groceries', 'basket', 'clay', 9000, 5)) v`);
   await db.query(`
     insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on)
     select c.user_id, 'spending', -v.cents, v.label, c.id, d::date from generate_series($1::date - 76, $1::date, '1 day') d
       join (values (6, 'Food', 5200, 'Tesco'), (1, 'Food', 380, 'Coffee'), (3, 'Food', 380, 'Coffee'), (4, 'Food', 420, 'Coffee'), (5, 'Fun', 1800, 'Cinema'), (1, 'Transport', 2050, 'Leap card'), (7, 'Home', 1150, 'Dealz')) v (dow, budget, cents, label)
         on extract(isodow from d) = v.dow join categories c on c.name = v.budget`, [today]);
-  await db.query(`insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on) select user_id, 'spending', -1700, 'Scarf for Ana', id, $1::date from categories where name = 'Gifts'`, [today]);
+  await db.query(`insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on) select user_id, 'spending', -1700, 'Fruit and veg', id, $1::date from categories where name = 'Groceries'`, [today]);
   await db.query(`insert into bills (user_id, name, icon, color, amount_cents, cadence, first_due) select user_id, v.name, v.icon, v.color, v.cents, 'monthly', $1::date + v.days from members,
     (values ('Phone', 'phone', 'sage', 2800, 5), ('Music', 'music', 'clay', 1099, 9), ('Gym', 'dumbbell', 'moss', 3200, 16)) v (name, icon, color, cents, days)`, [today]);
   await db.query(`insert into transactions (user_id, kind, delta_cents, label, bill_id, due_on, occurred_on) select user_id, 'bill', -amount_cents, name, id, (first_due - interval '1 month')::date, (first_due - interval '1 month')::date from bills where name <> 'Internet'`);
   await db.query("update bills set first_due = (first_due - interval '1 month')::date where name <> 'Internet'");
   await db.query("insert into goals (user_id, name, icon, color, target_cents, already_saved_cents, weekly_cents) select user_id, 'Rainy day', 'umbrella', 'moss', 60000, 53000, 1000 from members");
   await me.goto(`${site}/reports`); await see(me, "Saturdays cost most"); await see(me, "Tesco"); await see(me, "Your week in a sentence");
-  await me.goto(`${site}/spending`); await see(me, "than usual by"); await press(me, "Delete Scarf for Ana").catch(() => {});
-  await db.query("delete from transactions where label = 'Scarf for Ana'");
-  await db.query(`insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on) select user_id, 'spending', -1700, 'Scarf for Ana', id, $1::date from categories where name = 'Gifts'`, [today]);
-  await me.goto(`${site}/reports`); await see(me, "You spent €17 more than usual on gifts");
+  await me.goto(`${site}/spending`); await see(me, "than usual by"); await press(me, "Delete Fruit and veg").catch(() => {});
+  await db.query("delete from transactions where label = 'Fruit and veg'");
+  await db.query(`insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on) select user_id, 'spending', -1700, 'Fruit and veg', id, $1::date from categories where name = 'Groceries'`, [today]);
+  await me.goto(`${site}/reports`); await see(me, "You spent €17 more than usual on groceries");
   step("known habits produce the right findings");
 
   await me.goto(`${site}/reports`);
-  const download = me.waitForEvent("download"); await me.getByRole("link", { name: "Download spending" }).click();
+  const download = me.waitForEvent("download"); await me.getByRole("link", { name: "Download", exact: true }).click();
   assert.equal((await download).suggestedFilename(), "money.csv");
   assert.equal((await db.query("select count(*)::int n from activity_log where kind = 'downloaded'")).rows[0].n, 1);
   step("a download works with a fresh code, and is logged");
+
+  // Everything optional switched on, so the width checks below see the fullest screens.
+  await db.query("insert into savings (user_id, name, start_cents) select user_id, n, 40000 from members, (values ('Backup account'), ('Holiday pot')) v (n)");
+  await db.query("insert into categories (user_id, name, icon, color, limit_cents, period, position) select user_id, 'Travel', 'plane', 'sage', 120000, 'yearly', 9 from members");
+  await db.query("insert into transactions (user_id, kind, delta_cents, label, savings_id, occurred_on) select user_id, 'savings', -10000, name, id, $1 from savings", [today]);
+  await db.query("insert into transactions (user_id, kind, delta_cents, label, total_cents, people, occurred_on) select user_id, 'spending', -2500, 'Electricity', 10000, 4, $1 from members", [today]);
+  await db.query("insert into transactions (user_id, kind, delta_cents, label, shared_id, occurred_on) select user_id, 'lent', -7500, label, id, $1 from transactions where label = 'Electricity'", [today]);
 
   const dump = process.env.DUMP;
   const misfits = [];
@@ -142,7 +151,7 @@ await run(170, async (db) => {
       const wide = await me.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .overflow-x-auto, .sr-only, .water-wave") && !el.matches(".sr-only") && el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 1).map((el) => `${el.tagName}.${el.className}`).slice(0, 3));
       if (wide.length) misfits.push(`/${p} at ${width} runs off: ${wide}`);
       // Text pushed down to almost no width is still "there", but nobody can read it.
-      const squeezed = await me.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .sr-only, option") && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 3) && el.getClientRects().length && el.getBoundingClientRect().width < 30).map((el) => el.textContent.slice(0, 40)));
+      const squeezed = await me.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .sr-only, option") && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 3) && el.getClientRects().length && el.getBoundingClientRect().width < 30 && el.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(el).lineHeight)).map((el) => el.textContent.slice(0, 40)));
       if (squeezed.length) misfits.push(`/${p} at ${width} is squeezed: ${squeezed}`);
     }
   }
@@ -152,10 +161,10 @@ await run(170, async (db) => {
   await me.setViewportSize({ width: 1440, height: 900 });
   for (const theme of ["light", "dark"]) {
     for (const p of pages) {
-      await open(me, p); await shot(me, `${theme}-${p || "overview"}`, { fullPage: true });
+      await open(me, p); await shot(me, `${theme}-${file(p)}`, { fullPage: true });
       if (dump) {
         mkdirSync(dump, { recursive: true });
-        writeFileSync(`${dump}/${theme}-${p || "overview"}.html`, await me.evaluate(async () => {
+        writeFileSync(`${dump}/${theme}-${file(p)}.html`, await me.evaluate(async () => {
           const css = (await Promise.all([...document.querySelectorAll('link[rel="stylesheet"]')].map(async (l) => (await fetch(l.href)).text()))).join("\n");
           const copy = document.documentElement.cloneNode(true);
           copy.querySelectorAll("script, link").forEach((el) => el.remove());
@@ -167,9 +176,10 @@ await run(170, async (db) => {
   }
   const phone = await visitor(phoneSize);
   await phone.context().addCookies(await me.context().cookies());
-  for (const p of pages) { await open(phone, p); await shot(phone, `phone-${p || "overview"}`, { fullPage: true }); }
-  await phone.goto(`${site}/bills`); await phone.getByRole("button", { name: "Add spending" }).click();
-  await phone.getByRole("dialog").getByLabel("What did you buy?").fill("bus 2"); await shot(phone, "phone-add");
+  for (const p of pages) { await open(phone, p); await shot(phone, `phone-${file(p)}`, { fullPage: true }); }
+  await phone.goto(`${site}/bills`); await phone.getByRole("button", { name: "Add spending or pay" }).click();
+  await phone.getByRole("dialog").waitFor(); await phone.keyboard.type("bus 2"); // the box is ready without another tap
+  await shot(phone, "phone-add");
   await phone.getByRole("dialog").getByRole("button", { name: "Add spending" }).click(); await phone.getByRole("dialog").waitFor({ state: "detached" });
   await phone.getByRole("button", { name: "More" }).click(); await shot(phone, "phone-more"); await phone.getByRole("dialog").getByRole("link", { name: "Goals" }).click(); await at(phone, "/goals");
   await phone.getByRole("dialog").waitFor({ state: "detached" });

@@ -4,7 +4,7 @@ export function Water({ level, coins = false }: { level: number; coins?: boolean
   if (height === 0) return null;
   return (
     <div aria-hidden className="absolute inset-x-0 bottom-0 -z-10 bg-linear-to-b from-water to-water-deep" style={{ height: `${height}%` }}>
-      <svg aria-hidden className="water-wave absolute bottom-full left-0 h-4 w-[140%] text-water" viewBox="0 0 280 16" preserveAspectRatio="none" fill="currentColor">
+      <svg aria-hidden className="water-wave absolute bottom-[calc(100%-1px)] left-0 h-4 w-[140%] text-water" viewBox="0 0 280 16" preserveAspectRatio="none" fill="currentColor">
         <path d="M0 9 C35 0 70 0 105 8 S175 17 210 8 S260 2 280 8 V16.5 H0 Z" />
       </svg>
       {coins && <div className="absolute -top-6 right-6 flex -space-x-2"><Coin /><Coin className="mt-2 [animation-delay:200ms]" /><Coin className="[animation-delay:400ms]" /></div>}

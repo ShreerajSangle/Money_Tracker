@@ -19,12 +19,13 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
    node --env-file=.env.local scripts/owner-link.mjs you@example.com "Your name"
    ```
 
-   Open the link it prints, choose a password, connect your authenticator, then fill in your balance, payday and budgets. If you ever lose every device, run it with `--recover` instead.
+   Open the link it prints, choose a password, connect your authenticator, then fill in your balance, pay schedule and budgets. If you ever lose every device, run it with `--recover` instead.
 
 ## Run
 
 | Command | What it does |
 |---|---|
+| `pnpm demo` | Opens the app with made-up money at http://localhost:3100. No Supabase needed, and nothing is kept |
 | `pnpm dev` | Runs the app at http://localhost:3000 |
 | `pnpm test` | Money, session and database privacy tests |
 | `pnpm test:e2e` | Builds the app and walks through login and every money screen in Chrome, against a stand-in for Supabase. Add `SHOTS=<folder>` to save pictures |
@@ -34,7 +35,11 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 
 - The balance is never stored. It is the sum of `transactions`, so undo always works.
 - Safe to spend = balance, less bills set aside, goals still to fund this week, debt payments set aside, and the cushion. The sums are in `src/lib/money/plan.ts`.
-- Pay counts only once it is confirmed on the Overview.
+- Pay counts only once it is confirmed or added, in the month of the day it arrived. Paid weekly doesn't mean paid four times a month, so no month is ever estimated.
+- Moving money to savings, paying for others and being paid back change the balance, but are never income or spending.
+- A shared cost records only your share as spending. If you paid for everyone, the rest is `lent` until it is `repaid`.
+- Budgets run by the calendar month or year, whichever each one is set to.
+- Receipts are private files in Supabase Storage, in a folder only their owner can open. The second migration creates it.
 - Habits compare with your own usual week, and stay quiet until there are four full weeks. See `src/lib/money/habits.ts`.
 - Colours are named after the palette and set once, at the top of `src/app/globals.css`.
 

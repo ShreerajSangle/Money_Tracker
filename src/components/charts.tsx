@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { daysBetween } from "@/lib/money/dates";
 import { euro, percent, shortDay } from "@/lib/money/format";
 import type { Point } from "@/lib/money/plan";
 
@@ -52,11 +53,11 @@ export function Ring({ parts, of, children }: { parts: { name: string; cents: nu
 export function Bars({ bars, label }: { bars: { key: string; name: string; cents: number; strong?: boolean; title?: string }[]; label: string }) {
   const most = Math.max(1, ...bars.map((b) => b.cents));
   return (
-    <div role="img" aria-label={label} className="flex h-44 items-end gap-1.5">
+    <div role="img" aria-label={label} className={`flex h-44 items-end ${bars.length > 20 ? "gap-0.5" : "gap-1.5"}`}>
       {bars.map((b) => (
         <div key={b.key} title={`${b.title ?? b.name}: ${euro(b.cents)}`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2">
           <div className="w-full max-w-10 rounded-md" style={{ height: `${Math.max(1.5, (b.cents / most) * 82)}%`, background: b.strong ? "var(--ink)" : "color-mix(in oklab, var(--ink) 38%, transparent)" }} />
-          <span className={`small ${b.strong ? "font-semibold" : "text-soft"}`}>{b.name}</span>
+          <span className={`small ${b.strong ? "font-semibold" : "text-soft"}`}>{b.name || "\u00a0"}</span>
         </div>
       ))}
     </div>
@@ -72,7 +73,7 @@ export function LineChart({ past = [], ahead = [], plan, mark, steps = false, la
   const all = [...past, ...ahead, ...(plan ?? [])];
   const days = [...new Set(all.map((p) => p.day))].sort();
   const values = all.map((p) => p.cents), low = Math.min(0, ...values), high = Math.max(...values, low + 1);
-  const spot = (p: Point) => ({ x: (days.indexOf(p.day) / Math.max(1, days.length - 1)) * 100, y: 100 - ((p.cents - low) / (high - low)) * 100 });
+  const spot = (p: Point) => ({ x: (daysBetween(days[0], p.day) / Math.max(1, daysBetween(days[0], days.at(-1)!))) * 100, y: 100 - ((p.cents - low) / (high - low)) * 100 });
   const line = (points: Point[]) => path(points.map(spot).flatMap((p, i, list) => (steps && i ? [{ x: p.x, y: list[i - 1].y }, p] : [p])));
   const dot = (p: Point) => { const s = spot(p); return { left: `${s.x}%`, top: `${s.y}%` }; };
   const today = past.at(-1);
@@ -107,7 +108,7 @@ export function Compare({ rows, color }: { rows: { name: string; text: string; v
     <ul className="grid gap-3">
       {rows.map((r, i) => (
         <li key={r.name}>
-          <p className="mb-1.5 flex justify-between gap-3"><span>{r.name}</span><span className="font-semibold">{r.text}</span></p>
+          <p className="mb-1.5 flex justify-between gap-3"><span>{r.name}</span><span className="whitespace-nowrap font-semibold">{r.text}</span></p>
           <Bar value={r.value} of={most} label={r.name} color={i ? color : undefined} />
         </li>
       ))}

@@ -1,4 +1,4 @@
-import { addDays, addMonths, daysBetween, paydaysIn, weekStart, type Day } from "./dates";
+import { addDays, addMonths, daysBetween, paydayAfter, paydaysIn, type Day, type PaySchedule } from "./dates";
 
 export type Cadence = "weekly" | "monthly" | "yearly";
 /** A repeating payment. `lastDue` is the latest due date already paid, taken from the ledger. */
@@ -30,31 +30,31 @@ export function duesBefore(b: Repeating, until: Day): Day[] {
  * so it is all there by the last payday before it's due. Cents round up.
  * Unpaid dates that have passed, or fall before the next payday, are held in full.
  */
-export function heldFor(b: Repeating, today: Day, payday: number): number {
-  const nextPayday = addDays(weekStart(today, payday), 7);
+export function heldFor(b: Repeating, today: Day, pay: PaySchedule): number {
+  const nextPayday = paydayAfter(today, pay);
   const owed = duesBefore(b, nextPayday).length;
   const n = firstUnpaid(b) + owed;
   const from = dueDate(b, n - 1), to = dueDate(b, n);
-  const paydays = paydaysIn(from, to, payday);
-  const passed = from > today ? 0 : paydaysIn(from, addDays(today, 1), payday);
+  const paydays = paydaysIn(from, to, pay);
+  const passed = from > today ? 0 : paydaysIn(from, addDays(today, 1), pay);
   // Paid early: nothing is held until the next stretch begins.
   const part = paydays ? Math.ceil((b.cents * Math.min(passed, paydays)) / paydays) : 0;
   return owed * b.cents + part;
 }
 
 export type Goal = { id: string; name: string; targetCents: number; weeklyCents: number; savedCents: number; savedThisWeekCents: number };
-export const goalStillToFund = (g: Goal) =>
-  Math.min(Math.max(0, g.targetCents - g.savedCents), Math.max(0, g.weeklyCents - Math.max(0, g.savedThisWeekCents)));
+/** `weeks` is how many weeks, this one included, the money in the bank has to last. */
+export const goalStillToFund = (g: Goal, weeks = 1) =>
+  Math.min(Math.max(0, g.targetCents - g.savedCents), Math.max(0, g.weeklyCents - Math.max(0, g.savedThisWeekCents)) + g.weeklyCents * (weeks - 1));
 
 /** Next debt payment, never more than what is still owed. */
 export const debtPayment = (d: { paymentCents: number; owedCents: number }) => Math.min(d.paymentCents, Math.max(0, d.owedCents));
 
 export type Held = { name: string; cents: number; due: Day };
-export type SafeInput = { balanceCents: number; cushionCents: number; bills: Held[]; debts: Held[]; goalsCents: number; today: Day; payday: number };
+export type SafeInput = { balanceCents: number; cushionCents: number; bills: Held[]; debts: Held[]; goalsCents: number; today: Day; nextPayday: Day };
 
-export function safeToSpend({ balanceCents, cushionCents, bills, debts, goalsCents, today, payday }: SafeInput) {
+export function safeToSpend({ balanceCents, cushionCents, bills, debts, goalsCents, today, nextPayday }: SafeInput) {
   const sum = (list: Held[]) => list.reduce((n, h) => n + h.cents, 0);
-  const nextPayday = addDays(weekStart(today, payday), 7);
   const days = daysBetween(today, nextPayday);
   const billsCents = sum(bills), debtsCents = sum(debts);
   const leftCents = balanceCents - billsCents - goalsCents - debtsCents - cushionCents;
@@ -70,6 +70,30 @@ export function safeToSpend({ balanceCents, cushionCents, bills, debts, goalsCen
     safeCents: Math.max(0, leftCents), missingCents: Math.max(0, -leftCents),
     perDayCents: Math.floor(Math.max(0, leftCents) / days),
   };
+}
+
+/** Uses what is in each savings account for the items that draw on it, earliest date first. Returns what is still needed from the bank. */
+export function afterSavings<T extends { cents: number; day: Day; savingsId: string | null }>(items: T[], balances: Map<string, number>): T[] {
+  const left = new Map(balances);
+  return [...items].sort((a, b) => a.day.localeCompare(b.day)).map((item) => {
+    const covered = item.savingsId ? Math.min(item.cents, Math.max(0, left.get(item.savingsId) ?? 0)) : 0;
+    if (item.savingsId) left.set(item.savingsId, (left.get(item.savingsId) ?? 0) - covered);
+    return { ...item, cents: item.cents - covered };
+  });
+}
+
+/** One person's equal share of a cost, and the rest, which always add up to the whole. */
+export function shareOf(totalCents: number, people: number) {
+  const share = Math.round(totalCents / people);
+  return { share, rest: totalCents - share };
+}
+
+/** Where spending will end up if it goes on at the same rate. Days before the first record don't count. */
+export function pace({ limitCents, spentCents, start, end, today, openedOn }: { limitCents: number; spentCents: number; start: Day; end: Day; today: Day; openedOn: Day }) {
+  const days = daysBetween(start, end), gone = daysBetween(start, today) + 1;
+  const counted = daysBetween(openedOn > start ? openedOn : start, today) + 1;
+  const planOn = (day: Day) => Math.round((limitCents * (daysBetween(start, day) + 1)) / days);
+  return { days, gone, left: days - gone, planOn, endCents: spentCents + Math.round((spentCents / counted) * (days - gone)) };
 }
 
 export type Point = { day: Day; cents: number };

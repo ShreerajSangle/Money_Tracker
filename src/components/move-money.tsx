@@ -7,7 +7,7 @@ import { ActionForm } from "./action-form";
 import { DotNumber } from "./dot-number";
 import { Select, Slide } from "./money-fields";
 
-export function MoveMoney({ budgets }: { budgets: { id: string; name: string; freeCents: number }[] }) {
+export function MoveMoney({ budgets, per }: { per: "month" | "year"; budgets: { id: string; name: string; freeCents: number }[] }) {
   const [from, setFrom] = useState(() => budgets.reduce((a, b) => (b.freeCents > a.freeCents ? b : a)).id);
   const [to, setTo] = useState(() => budgets.reduce((a, b) => (b.freeCents < a.freeCents ? b : a)).id);
   const source = budgets.find((b) => b.id === from) ?? budgets[0];
@@ -20,13 +20,13 @@ export function MoveMoney({ budgets }: { budgets: { id: string; name: string; fr
         <Select label="From" name="from" value={from} onChange={(e) => setFrom(e.target.value)} options={options} />
         <Select label="To" name="to" value={to} onChange={(e) => setTo(e.target.value)} options={options} />
       </div>
-      {max < 100 || from === to ? <p className="py-3 text-soft">{from === to ? "Choose two different budgets." : `${source.name} has nothing left to move this week.`}</p> : (
+      {max < 100 || from === to ? <p className="py-3 text-soft">{from === to ? "Choose two different budgets." : `${source.name} has nothing left to move this ${per}.`}</p> : (
         <Slide label="How much to move" max={max} step={100} start={Math.min(max, 1000)}>
           {(cents) => (
             <>
               <DotNumber value={euro(cents)} className="order-first h-11 self-start" />
               <input type="hidden" name="amount" value={amountText(cents)} />
-              <p className="small text-soft">{source.name} keeps {euro(source.freeCents - cents)}. This changes this week only.</p>
+              <p className="small text-soft">{source.name} keeps {euro(source.freeCents - cents)}. This changes this {per} only.</p>
               <button className="button mt-auto">Move {euro(cents)}</button>
             </>
           )}

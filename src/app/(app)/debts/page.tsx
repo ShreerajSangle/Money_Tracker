@@ -44,7 +44,7 @@ export default async function Page() {
   if (debts.length === 0) {
     return (
       <>
-        <PageHead title="No debts here." remark="Long may it last." />
+        <PageHead today={today} title="No debts here." remark="Long may it last." />
         <Card title="Paying something off?" icon={CreditCard} className="max-w-xl"><Empty title="A card, a loan, a sofa on instalments." action={add}>Add it to see the day it’s gone, and what a bit extra would save you.</Empty></Card>
       </>
     );
@@ -69,7 +69,7 @@ export default async function Page() {
 
   return (
     <>
-      <PageHead
+      <PageHead today={today}
         title={owed ? `${euro(owed)} left to pay off.` : "All paid off."} remark={first ? (stuck.length ? `${stuck[0].name} isn’t shrinking.` : `${first.name} goes first.`) : "Well done."}
         facts={[...(last && !stuck.length ? [<>Debt free by <b>{monthYear(last.end!)}</b></>] : []), ...(interest ? [<>About <b>{euroRound(interest)}</b> of interest to come</>] : [])]} action={add}
       />

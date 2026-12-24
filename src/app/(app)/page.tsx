@@ -1,32 +1,32 @@
 import { CalendarClock, ChartLine, ChartPie, Plus, ReceiptText, ShieldCheck, Target, Wallet } from "lucide-react";
 import Link from "next/link";
 import { confirmPay, moveToGoal } from "@/app/actions/money";
-import { ActionForm } from "@/components/action-form";
+import { ActionForm, Sheet } from "@/components/action-form";
 import { Badge, Card, Empty } from "@/components/card";
 import { Bar, dayLabel, LineChart, Ring } from "@/components/charts";
 import { DotNumber } from "@/components/dot-number";
 import { ItemIcon } from "@/components/icons";
-import { Amount, PayTick, QuickAdd } from "@/components/money-fields";
+import { AddPay, Amount, PayTick, QuickAdd, SavingsPart } from "@/components/money-fields";
+import { Field } from "@/components/forms";
 import { PageHead } from "@/components/page-head";
 import { Water } from "@/components/water";
-import { addDays, type Day } from "@/lib/money/dates";
+import { addDays, paydaysBetween, type Day } from "@/lib/money/dates";
 import { amountText, euro, euroRound, longDay, plural, shortDay, weekdayName } from "@/lib/money/format";
 import { loadMoney, type Money } from "@/lib/money/load";
-import { duesBefore, forecast, history } from "@/lib/money/plan";
+import { forecast, history } from "@/lib/money/plan";
 
 export const metadata = { title: "Overview" };
 
 /** Bills, debt payments and typical pay expected before `until`. */
 function changesBefore(m: Money, until: Day) {
-  const out = [...m.bills, ...m.debts.filter((d) => d.cents > 0)].flatMap((x) => duesBefore(x, until).map((day) => ({ day, cents: -x.cents })));
-  for (let day = m.nextPayday; day < until; day = addDays(day, 7)) out.push({ day, cents: m.settings.typical_pay_cents });
-  return out;
+  const paydays = m.pay.cadence === "irregular" ? [] : paydaysBetween(m.nextPayday, until, m.pay).filter((day) => !m.answered.has(day));
+  return [...m.expected(until), ...paydays.map((day) => ({ day, cents: m.settings.typical_pay_cents }))];
 }
 
 function remark(m: Money) {
   if (m.unanswered.length) return "Did your pay arrive?";
   if (m.safe.cause) return `${m.safe.cause[0].toUpperCase()}${m.safe.cause.slice(1)} is what doesn’t fit.`;
-  const tight = m.budgets.filter((b) => b.limitCents > 0 && b.spentCents >= b.limitCents * 0.8).sort((a, b) => b.spentCents / b.limitCents - a.spentCents / a.limitCents)[0];
+  const tight = m.monthly.filter((b) => b.limitCents > 0 && b.spentCents >= b.limitCents * 0.8).sort((a, b) => b.spentCents / b.limitCents - a.spentCents / a.limitCents)[0];
   return tight ? `Go easy on ${tight.name.toLowerCase()}.` : "You’re on track.";
 }
 
@@ -47,31 +47,39 @@ export default async function Page({ searchParams }: PageProps<"/">) {
   const latest = m.recent.filter((t) => t.kind !== "opening" && t.kind !== "adjustment").slice(0, 5);
   const byId = new Map([...m.budgets, ...m.bills, ...m.goals, ...m.debts].map((x) => [x.id, x]));
   const used = safe.safeCents + m.spentCents;
+  const monthSpent = m.monthly.reduce((n, b) => n + b.spentCents, 0), monthLimit = m.monthly.reduce((n, b) => n + b.limitCents, 0);
+  // Without a fixed payday, plans run to the end of the week.
+  const fixed = m.pay.cadence !== "irregular", weeklyPay = m.pay.cadence === "weekly";
+  const savings = m.savings.map(({ id, name }) => ({ id, name }));
 
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[1.2fr_1fr_0.85fr]">
       <div className="contents xl:grid xl:gap-5">
         <div className="order-1">
-          <PageHead
+          <PageHead today={today}
             title={safe.missingCents ? `You’re ${euro(safe.missingCents)} short.` : `You can spend ${euroRound(safe.perDayCents)} a day.`}
             remark={remark(m)}
-            facts={[<>Payday in <b>{plural(safe.days, "day")}</b></>]}
+            facts={[<>{fixed ? "Payday" : "A new week"} in <b>{plural(safe.days, "day")}</b></>]}
           />
           {m.unanswered.length > 0 ? (
             <Card title={`Pay for ${longDay(m.unanswered[0])}`} icon={Wallet}>
               <ActionForm action={confirmPay} hidden={{ payday: m.unanswered[0] }} key={m.unanswered[0]} className="grid gap-3" submit="Add my pay">
                 <Amount label="What you received" name="amount" defaultValue={m.settings.typical_pay_cents ? amountText(m.settings.typical_pay_cents) : undefined} hint="It only counts once you add it here." />
+                <Field label="Day it arrived" name="day" type="date" defaultValue={m.unanswered[0]} min={m.openedOn} max={today} required />
+                <SavingsPart savings={savings} />
               </ActionForm>
-              <ActionForm action={confirmPay} hidden={{ payday: m.unanswered[0], amount: "0", none: "1" }} key={`no-${m.unanswered[0]}`} className="mt-2 grid gap-2" submit="No pay that week" buttonClass="button button-quiet" />
+              <ActionForm action={confirmPay} hidden={{ payday: m.unanswered[0], amount: "0", none: "1" }} key={`no-${m.unanswered[0]}`} className="mt-2 grid gap-2" submit={weeklyPay ? "No pay that week" : "No pay this time"} buttonClass="button button-quiet" />
             </Card>
           ) : (
-            <div className="max-md:hidden"><QuickAdd choices={m.budgets} today={today} since={m.openedOn} compact /></div>
+            <div className="max-md:hidden"><QuickAdd choices={m.budgets} today={today} since={m.openedOn} lastPeople={m.lastPeople} compact />
+              <Sheet title="Add pay" className="button button-quiet mt-3 w-full" trigger={<><Wallet aria-hidden size={18} />Add pay</>}><AddPay savings={savings} today={today} since={m.openedOn} /></Sheet>
+            </div>
           )}
         </div>
         <Card title="Money in the bank" icon={ChartLine} tone="burgundy" className="order-5"
           badge={(
             <nav aria-label="How far to look" className="flex gap-1">
-              <Link href="/" scroll={false} className="chip small" aria-current={!month}>This week</Link>
+              <Link href="/" scroll={false} className="chip small" aria-current={!month}>{weeklyPay || !fixed ? "This week" : "To payday"}</Link>
               <Link href="/?view=month" scroll={false} className="chip small" aria-current={month}>4 weeks</Link>
             </nav>
           )}>
@@ -107,25 +115,25 @@ export default async function Page({ searchParams }: PageProps<"/">) {
         <Card title="Safe to spend" icon={ShieldCheck} tone="midnight" className="order-2 min-h-96" badge={<Badge good={!safe.missingCents}>{safe.missingCents ? "Short" : "On track"}</Badge>}>
           <Water level={used ? (safe.safeCents / used) * 0.78 : 0} coins={safe.safeCents < 1_000_00} />
           <DotNumber value={euroRound(safe.safeCents)} className="h-16 self-start max-sm:h-14" />
-          <p className="mt-3 text-soft">until payday, {weekdayName(m.nextPayday)} {shortDay(m.nextPayday)}</p>
+          <p className="mt-3 text-soft">until {fixed ? "payday, " : ""}{weekdayName(m.nextPayday)} {shortDay(m.nextPayday)}</p>
           <p className="mt-1 text-soft">{m.spentCents ? `${euro(m.spentCents)} spent since ${weekdayName(m.week)}` : `Nothing spent since ${weekdayName(m.week)}`}</p>
           <dl className="mt-auto grid gap-1.5 pt-10">
-            {([["In the bank", m.balanceCents], ["Set aside for bills", -safe.billsCents], ["For goals this week", -safe.goalsCents], ["For debts", -safe.debtsCents], ["Cushion", -m.settings.cushion_cents]] as const)
+            {([["In the bank", m.balanceCents], ["Set aside for bills", -safe.billsCents], [weeklyPay || !fixed ? "For goals this week" : "For goals", -safe.goalsCents], ["For debts", -safe.debtsCents], ["Cushion", -m.settings.cushion_cents]] as const)
               .filter(([, cents], i) => i === 0 || cents !== 0)
               .map(([name, cents]) => <div key={name} className="flex justify-between gap-4"><dt>{name}</dt><dd className="font-semibold">{euro(cents)}</dd></div>)}
           </dl>
         </Card>
-        <Card title="Budgets" icon={ChartPie} className="order-4" badge={m.budgets.length > 0 && <Badge>{euro(m.limitCents - m.spentCents)} left</Badge>}>
-          {m.budgets.length === 0 ? (
-            <Empty title="No budgets yet." action={<Link href="/budgets" className="button">Add a budget</Link>}>A weekly limit for food, fun or anything else shows you where the money goes.</Empty>
+        <Card title="This month’s budgets" icon={ChartPie} className="order-4" badge={m.monthly.length > 0 && <Badge>{monthSpent > monthLimit ? `${euro(monthSpent - monthLimit)} over` : `${euro(monthLimit - monthSpent)} left`}</Badge>}>
+          {m.monthly.length === 0 ? (
+            <Empty title="No monthly budgets yet." action={<Link href="/budgets" className="button">Add a budget</Link>}>A monthly limit for food, fun or anything else shows you where the money goes.</Empty>
           ) : (
             <>
-              <Ring parts={m.budgets.map((b) => ({ name: b.name, cents: b.spentCents, color: `var(--${b.color})` }))} of={m.limitCents}>
-                <p className="text-3xl font-semibold tracking-tight">{euroRound(m.spentCents)}</p>
-                <p className="text-soft">of {euro(m.limitCents)}</p>
+              <Ring parts={m.monthly.map((b) => ({ name: b.name, cents: b.spentCents, color: `var(--${b.color})` }))} of={monthLimit}>
+                <p className="text-3xl font-semibold tracking-tight">{euroRound(monthSpent)}</p>
+                <p className="text-soft">of {euro(monthLimit)}</p>
               </Ring>
               <ul className="mt-6 grid gap-4">
-                {m.budgets.map((b) => (
+                {m.monthly.map((b) => (
                   <li key={b.id} className="flex items-center gap-3">
                     <ItemIcon icon={b.icon} color={b.color} />
                     <div className="min-w-0 flex-1">
@@ -141,13 +149,13 @@ export default async function Page({ searchParams }: PageProps<"/">) {
       </div>
 
       <div className="contents xl:grid xl:gap-5">
-        <Card title="Coming up" icon={CalendarClock} className="order-3" badge={before.length > 0 && <Badge>{euro(before.reduce((n, c) => n + c.cents, 0))} before payday</Badge>}>
+        <Card title="Coming up" icon={CalendarClock} className="order-3" badge={before.length > 0 && <Badge>{euro(before.reduce((n, c) => n + c.cents, 0))} {fixed ? "before payday" : "this week"}</Badge>}>
           {coming.length === 0 ? (
-            <Empty title="No bills yet." action={<Link href="/bills" className="button">Add a bill</Link>}>Add your subscriptions once. We’ll set a bit aside every payday so they never come as a surprise.</Empty>
+            <Empty title="No bills yet." action={<Link href="/bills" className="button">Add a bill</Link>}>Add your subscriptions once. We’ll set a bit aside as you’re paid so they never come as a surprise.</Empty>
           ) : (
             <ul>
               {before.map((c) => <Coming key={c.id} item={c} today={today} />)}
-              <li className="my-2 flex justify-between rounded-full bg-good px-4 py-2 font-semibold text-on-good"><span>Payday, {dayLabel(m.nextPayday, today)}</span>{m.settings.typical_pay_cents > 0 && <span>about {euro(m.settings.typical_pay_cents)}</span>}</li>
+              <li className="my-2 flex justify-between rounded-full bg-good px-4 py-2 font-semibold text-on-good"><span>{fixed ? "Payday" : "Next week"}, {dayLabel(m.nextPayday, today)}</span>{fixed && m.settings.typical_pay_cents > 0 && <span>about {euro(m.settings.typical_pay_cents)}</span>}</li>
               {after.map((c) => <Coming key={c.id} item={c} today={today} />)}
             </ul>
           )}
@@ -160,7 +168,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
                 return (
                   <li key={t.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
                     <ItemIcon icon={item?.icon} color={item?.color} />
-                    <div className="min-w-0 flex-1"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{item && item.name !== t.label ? item.name : { bill: "Bill", goal: "Goal", debt: "Debt", income: "Money in" }[t.kind as string] ?? "No budget"}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{item && item.name !== t.label ? item.name : { bill: "Bill", goal: "Goal", debt: "Debt", income: "Money in", savings: t.delta_cents < 0 ? "Moved to savings" : "Back from savings", lent: "Paid for others", repaid: "Paid back to you" }[t.kind as string] ?? "No budget"}</p></div>
                     <div className="text-right"><p className="font-semibold">{t.delta_cents > 0 ? "+" : ""}{euro(t.kind === "adjustment" ? t.delta_cents : Math.abs(t.delta_cents))}</p><p className="small text-soft">{dayLabel(t.occurred_on, today)}</p></div>
                   </li>
                 );

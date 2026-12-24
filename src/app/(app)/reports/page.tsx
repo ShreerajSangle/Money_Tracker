@@ -1,24 +1,27 @@
-import { CalendarDays, ChartColumn, ChartPie, Coffee, Download, Gauge, MapPin, MessageCircle, PiggyBank, Repeat, Scale, Table2 } from "lucide-react";
+import { CalendarDays, CalendarRange, ChartColumn, ChartPie, Coffee, Download, Gauge, MapPin, MessageCircle, PiggyBank, Plus, Repeat, Scale, Table2 } from "lucide-react";
 import Link from "next/link";
+import { editPay } from "@/app/actions/money";
+import { ActionForm, Sheet } from "@/components/action-form";
 import { Badge, Card, Empty } from "@/components/card";
-import { Bars, Compare, Split } from "@/components/charts";
+import { Bars, Compare, dayLabel, Split } from "@/components/charts";
 import { DotNumber } from "@/components/dot-number";
+import { Field } from "@/components/forms";
+import { AddPay, Amount, EditSheet, RemoveMovement } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
 import { Water } from "@/components/water";
 import { addDays, addMonths } from "@/lib/money/dates";
-import { euro, euroRound, monthName, monthYear, percent, plural, weekdayName } from "@/lib/money/format";
+import { amountText, euro, euroRound, monthName, monthYear, percent, plural, weekdayName } from "@/lib/money/format";
 import { byWeekday, nextToUsual, places, SMALL_CENTS, smallOnes, subscriptionCost, weekSentence, WEEKS_NEEDED } from "@/lib/money/habits";
-import { allRows, loadMoney } from "@/lib/money/load";
+import { allRows, loadMoney, movementColumns, type Movement, type MonthRow } from "@/lib/money/load";
 
 export const metadata = { title: "Reports" };
 // On a phone, pressing a month shows its bills and spending in the card below.
 const phoneHides = (column: number) => (column === 1 || column === 2 ? "max-sm:hidden" : "");
-type Row = { month: string; kind: string; category_id: string | null; total_cents: number };
 
 export default async function Page({ searchParams }: PageProps<"/reports">) {
   const [m, query] = await Promise.all([loadMoney("/reports"), searchParams]);
-  const rows = await allRows<Row>((a, b) => m.db.from("monthly_totals").select("month, kind, category_id, total_cents").order("month").order("kind").order("category_id").range(a, b));
-  const thisMonth = `${m.today.slice(0, 7)}-01`;
+  const rows = await allRows<MonthRow>((a, b) => m.db.from("monthly_totals").select("month, kind, category_id, total_cents").order("month").order("kind").order("category_id").range(a, b));
+  const thisMonth = m.month;
   const sum = (month: string, kind: string) => Math.abs(rows.filter((r) => r.month === month && r.kind === kind).reduce((n, r) => n + r.total_cents, 0));
   const months: { month: string; inCents: number; billCents: number; spentCents: number; debtCents: number; keptCents: number }[] = [];
   for (let month = `${m.openedOn.slice(0, 7)}-01`; month <= thisMonth; month = addMonths(month, 1)) {
@@ -26,8 +29,13 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
     months.unshift({ month, inCents, billCents, spentCents, debtCents: sum(month, "debt"), keptCents: inCents - billCents - spentCents });
   }
   const full = months.filter((x) => x.month < thisMonth);
-  // The last finished month tells you more than one that is still going.
-  const main = months.find((x) => x.month === query.month) ?? full[0] ?? months[0];
+  const main = months.find((x) => x.month === query.month) ?? months[0], place = months.indexOf(main);
+  const arrived = await m.db.from("transactions").select(movementColumns).eq("kind", "income").gte("occurred_on", main.month).lte("occurred_on", addDays(addMonths(main.month, 1), -1)).order("occurred_on", { ascending: false }).order("created_at", { ascending: false });
+  if (arrived.error) throw new Error("Could not load your pay");
+  const pays = (arrived.data as Movement[]).filter((t) => t.delta_cents > 0);
+  // Transfers sit beside the report, never inside it.
+  const toSavings = m.savings.length ? await m.db.from("savings_totals").select("in_cents, out_cents").eq("month", main.month) : null;
+  const setAside = (toSavings?.data ?? []).reduce((n, t) => n + t.in_cents - t.out_cents, 0);
   const name = (x: { month: string }) => monthName(x.month);
   const going = main.month === thisMonth;
   const best = full.length > 1 && full.every((x) => x.keptCents <= main.keptCents) && !going;
@@ -38,24 +46,72 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
   const went = [{ name: "Bills", cents: main.billCents, color: "var(--ink)" }, ...byCategory, { name: "No budget", cents: unfiled, color: "var(--ink-soft)" }].filter((p) => p.cents > 0).sort((a, b) => b.cents - a.cents);
 
   const nameOf = (id: string | null) => m.budgets.find((b) => b.id === id)?.name.toLowerCase() ?? "things with no budget";
-  const usual = nextToUsual(m.spends, m.weeks, m.today, m.payday), sentence = weekSentence(usual, nameOf);
+  const usual = nextToUsual(m.spends, m.weeks, m.today, m.weekday), sentence = weekSentence(usual, nameOf);
   const learning = `After ${plural(WEEKS_NEEDED - m.weeks.length, "more full week")} of records, this fills in by itself.`;
   const days = byWeekday(m.spends, m.weeks), topDay = days?.reduce((a, b) => (b.cents > a.cents ? b : a));
   const dayName = (n: number) => weekdayName(addDays("2026-01-05", n - 1)); // a Monday
   const month4 = m.spends.filter((s) => s.day > addDays(m.today, -28));
   const often = places(month4).slice(0, 6), small = smallOnes(month4);
-  const cost = subscriptionCost(m.bills);
-  const inGoals = m.goals.reduce((n, g) => n + g.savedCents, 0), owe = m.debts.reduce((n, d) => n + d.owedCents, 0), own = m.balanceCents + inGoals - owe;
+  const cost = subscriptionCost(m.bills.map((b) => ({ cents: b.shareCents, cadence: b.cadence })));
+  const inGoals = m.goals.reduce((n, g) => n + g.savedCents, 0), owe = m.debts.reduce((n, d) => n + d.owedCents, 0), inSavings = m.savings.reduce((n, s) => n + s.balanceCents, 0), owedToMe = m.owed.reduce((n, o) => n + o.owed_cents, 0), own = m.balanceCents + inGoals + inSavings + owedToMe - owe;
 
   return (
     <>
-      <PageHead
+      <PageHead today={m.today}
         title={main.keptCents >= 0 ? `You kept ${euroRound(main.keptCents)} in ${name(main)}.` : `${name(main)} cost ${euro(-main.keptCents)} more than came in.`}
         remark={going ? "The month isn’t over yet." : best ? "Your best month." : main.keptCents >= 0 ? "Well held." : "It happens."}
         facts={[<><b>{euro(main.inCents)}</b> came in</>, <><b>{euro(main.spentCents)}</b> spent</>, <><b>{euro(main.billCents)}</b> of bills</>]}
-        action={<a href="/reports/download" className="button"><Download aria-hidden size={18} />Download spending</a>}
+        action={(
+          <div className="flex flex-wrap gap-2">
+            <Sheet title="Add pay" trigger={<><Plus aria-hidden size={18} />Add pay</>}><AddPay savings={m.savings.map(({ id, name }) => ({ id, name }))} today={m.today} since={m.openedOn} /></Sheet>
+            <a href="/reports/download" className="button button-quiet"><Download aria-hidden size={18} />Download</a>
+          </div>
+        )}
       />
       <div className="grid gap-5 lg:grid-cols-4">
+        <Card title={monthYear(main.month)} icon={CalendarRange} className="lg:col-span-4" badge={(
+          <nav aria-label="Choose a month" className="flex gap-1">
+            {months[place + 1] && <Link href={`/reports?month=${months[place + 1].month}`} scroll={false} className="chip small">{name(months[place + 1])}</Link>}
+            {place > 0 && <Link href={`/reports?month=${months[place - 1].month}`} scroll={false} className="chip small">{name(months[place - 1])}</Link>}
+          </nav>
+        )}>
+          <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+            <section aria-label="Earned" className="sm:max-lg:col-span-2">
+              <h3 className="mb-3 font-medium text-soft">Earned</h3>
+              <DotNumber value={euro(main.inCents)} className="h-9" />
+              {pays.length ? (
+                <ul className="mt-4 divide-y divide-line">
+                  {pays.map((t) => (
+                    <li key={t.id} className="flex items-center gap-1 py-1">
+                      <div className="min-w-0 flex-1"><p className="truncate font-medium">{t.label}</p><p className="small text-soft">{dayLabel(t.occurred_on, m.today)}</p></div>
+                      <span className="mr-1 font-semibold">{euro(t.delta_cents)}</span>
+                      <EditSheet title="Edit pay" name={`${t.label} on ${dayLabel(t.occurred_on, m.today)}`}>
+                        <ActionForm action={editPay} hidden={{ id: t.id }} submit="Save">
+                          <Amount label="What you received" name="amount" defaultValue={amountText(t.delta_cents)} required />
+                          <Field label="Day it arrived" name="day" type="date" defaultValue={t.occurred_on} min={m.openedOn} max={m.today} required />
+                        </ActionForm>
+                      </EditSheet>
+                      <RemoveMovement id={t.id} label={`Delete ${t.label} on ${dayLabel(t.occurred_on, m.today)}`} ask={`Delete ${euro(t.delta_cents)} from ${dayLabel(t.occurred_on, m.today)}? It comes off your balance.`} />
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="mt-3 text-soft">{going ? "Nothing yet. Add your pay when it arrives." : "Nothing was recorded."}</p>}
+            </section>
+            <section aria-label="Spent">
+              <h3 className="mb-3 font-medium text-soft">Spent</h3>
+              <DotNumber value={euro(main.billCents + main.spentCents)} className="h-9" />
+              <dl className="mt-4 grid gap-2">
+                <div className="flex justify-between gap-3"><dt>Everyday spending</dt><dd className="font-semibold">{euro(main.spentCents)}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Bills</dt><dd className="font-semibold">{euro(main.billCents)}</dd></div>
+              </dl>
+            </section>
+            <section aria-label="Difference">
+              <h3 className="mb-3 font-medium text-soft">{main.keptCents >= 0 ? "Left over" : "Spent beyond your pay"}</h3>
+              <DotNumber value={euro(Math.abs(main.keptCents))} className="h-9" />
+              {setAside !== 0 && <p className="mt-4 text-soft">You also moved {euro(Math.abs(setAside))} {setAside > 0 ? "into savings" : "out of savings"}. That’s a transfer, so it isn’t counted here.</p>}
+            </section>
+          </div>
+        </Card>
         <Card title="Your week in a sentence" icon={MessageCircle} tone="moss" className="lg:col-span-4">
           {sentence ? <p className="max-w-[36ch] text-2xl font-medium leading-snug tracking-tight">{sentence}</p> : <Empty title="Still learning your usual.">{learning}</Empty>}
         </Card>
@@ -109,7 +165,7 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
         </Card>
         <Card title="Share you kept" icon={PiggyBank} tone="midnight" className="min-h-72">
           <Water level={main.inCents ? (main.keptCents / main.inCents) * 0.8 : 0} />
-          {main.inCents ? <><DotNumber value={`${Math.max(0, percent(main.keptCents, main.inCents))}%`} className="h-11 self-start" /><p className="mt-3">of {name(main)}’s pay</p><p className="small mt-auto pt-8">{euro(Math.max(0, main.keptCents))} for goals, debts and later.</p></> : <Empty title={`No pay in ${name(main)}.`}>It counts once you confirm a payday.</Empty>}
+          {main.inCents ? <><DotNumber value={`${Math.max(0, percent(main.keptCents, main.inCents))}%`} className="h-11 self-start" /><p className="mt-3">of {name(main)}’s pay</p><p className="small mt-auto pt-8">{euro(Math.max(0, main.keptCents))} for goals, debts and later.</p></> : <Empty title={`No pay in ${name(main)}.`}>It counts once you add it.</Empty>}
         </Card>
 
         <Card title="Month by month" icon={Table2} className="lg:col-span-2">
@@ -124,14 +180,14 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
                 ))}
               </tbody>
             </table>
-          <p className="small mt-3 text-soft">Balance corrections, goal savings and debt payments aren’t counted.</p>
+          <p className="small mt-3 text-soft">Transfers to savings or goals, debt payments and balance corrections aren’t counted.</p>
         </Card>
         <Card title={name(main)} icon={ChartPie} badge={<Badge>Where it went</Badge>}>
           {went.length ? <Split parts={went} label={`Where ${name(main)}'s money went. ${went[0].name} was the largest.`} /> : <Empty title="Nothing spent." />}
         </Card>
         <Card title="Own and owe" icon={Scale} tone="moss" badge={<Badge>Today</Badge>}>
           <DotNumber value={euroRound(own)} className="h-11 self-start" /><p className="mb-6 mt-3 text-soft">what you own, less your debts</p>
-          <div className="mt-auto"><Compare color="var(--good)" rows={[{ name: "In the bank", text: euro(m.balanceCents), value: Math.max(0, m.balanceCents) }, { name: "In your goals", text: euro(inGoals), value: inGoals }, { name: "Debts", text: euro(-owe), value: owe }]} /></div>
+          <div className="mt-auto"><Compare color="var(--good)" rows={[{ name: "In the bank", text: euro(m.balanceCents), value: Math.max(0, m.balanceCents) }, ...(m.savings.length ? [{ name: "In savings", text: euro(inSavings), value: Math.max(0, inSavings) }] : []), { name: "In your goals", text: euro(inGoals), value: inGoals }, ...(owedToMe ? [{ name: "Owed to you", text: euro(owedToMe), value: owedToMe }] : []), { name: "Debts", text: euro(-owe), value: owe }]} /></div>
         </Card>
       </div>
     </>

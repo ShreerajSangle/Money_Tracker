@@ -19,7 +19,8 @@ export function totp(secret, at = Date.now()) {
   return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, "0");
 }
 
-export async function startFakeSupabase(port, secretKey) {
+/** `demo` adds people who can already sign in, all with one fixed code: { code, people: [{ name, role, email, password }] }. */
+export async function startFakeSupabase(port, secretKey, demo) {
   const db = new PGlite();
   await db.exec(readFileSync(join(root, "tests/db/supabase-stub.sql"), "utf8"));
   const dir = join(root, "supabase/migrations");
@@ -29,6 +30,12 @@ export async function startFakeSupabase(port, secretKey) {
   const jwk = { ...createPublicKey(privateKey).export({ format: "jwk" }), kid: "test", alg: "ES256", use: "sig", key_ops: ["verify"] };
   const b64 = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
   const users = new Map(), sessions = new Map(), links = new Map();
+  for (const { name, role, email, password } of demo?.people ?? []) {
+    const u = { id: randomUUID(), email, password, created_at: new Date().toISOString(), factors: [{ id: randomUUID(), status: "verified", friendly_name: "Demo phone", secret: "A".repeat(32) }] };
+    users.set(u.id, u);
+    await db.query("insert into auth.users (id, email) values ($1, $2)", [u.id, email]);
+    await db.query("insert into members (user_id, display_name, role, status) values ($1, $2, $3, 'active')", [u.id, name, role]);
+  }
 
   const publicUser = (u) => ({ id: u.id, aud: "authenticated", role: "authenticated", email: u.email, app_metadata: {}, user_metadata: {}, created_at: u.created_at,
     factors: u.factors.map(({ id, status, friendly_name }) => ({ id, status, friendly_name, factor_type: "totp", created_at: u.created_at, updated_at: u.created_at })) });
@@ -61,6 +68,7 @@ export async function startFakeSupabase(port, secretKey) {
       for (const [k, v] of url.searchParams) {
         if (["select", "order", "limit", "offset", "columns"].includes(k)) continue;
         const [, op, value] = v.match(/^(\w+)\.(.*)$/s);
+        if (op === "in") { params.push(value.slice(1, -1).split(",").map((x) => x.replace(/^"|"$/g, ""))); where.push(`${k}::text = any($${params.length})`); continue; }
         if (!operators[op]) throw new Error(`the stand-in does not know the filter ${op}`);
         params.push(value); where.push(`${k}::text ${operators[op]} $${params.length}`);
       }
@@ -74,9 +82,11 @@ export async function startFakeSupabase(port, secretKey) {
         return { status: 200, body: rows[0].list };
       }
       if (req.method === "DELETE") { await tx.query(`delete from ${name}${filter}`, params); return { status: 204 }; }
-      const keys = Object.keys(body);
+      const keys = [...new Set([body].flat().flatMap(Object.keys))];
       if (req.method === "POST") {
-        await tx.query(`insert into ${name} (${keys}) values (${keys.map((_, i) => `$${i + 1}`)})`, Object.values(body));
+        // One statement for every row, so all of them are saved or none.
+        const values = [body].flat().map((row) => `(${keys.map((k) => { params.push(row[k] ?? null); return `$${params.length}`; })})`);
+        await tx.query(`insert into ${name} (${keys}) values ${values}`, params);
         return { status: 201 };
       }
       if (req.method === "PATCH") {
@@ -86,6 +96,19 @@ export async function startFakeSupabase(port, secretKey) {
       }
       return { status: 405 };
     }).catch((e) => ({ status: e.code === "42501" ? 403 : 400, body: { code: e.code, message: e.message } }));
+  }
+
+  // Files, guarded by the real storage rules from the migration.
+  async function storage(req, path, raw, claims) {
+    return db.transaction(async (tx) => {
+      await tx.query("select set_config('request.jwt.claims', $1, true)", [claims ? JSON.stringify(claims) : ""]);
+      await tx.exec(`set local role ${claims ? "authenticated" : "anon"}`);
+      const [bucket, ...rest] = path.split("/"), name = decodeURIComponent(rest.join("/"));
+      if (req.method === "POST") { await tx.query("insert into storage.objects (bucket_id, name, content, mime) values ($1, $2, $3, $4)", [bucket, name, raw, req.headers["content-type"]]); return { status: 200, body: { Key: path, Id: randomUUID() } }; }
+      if (req.method === "DELETE") { await tx.query("delete from storage.objects where bucket_id = $1 and name = any($2)", [bucket, JSON.parse(raw).prefixes]); return { status: 200, body: [] }; }
+      const { rows: [file] } = await tx.query("select content, mime from storage.objects where bucket_id = $1 and name = $2", [bucket, name]);
+      return file ? { status: 200, file } : { status: 404, body: { statusCode: "404", error: "not_found", message: "not found" } };
+    }).catch((e) => ({ status: 403, body: { statusCode: "403", error: "Unauthorized", message: e.message } }));
   }
 
   async function auth(req, path, url, body, claims, admin) {
@@ -143,21 +166,23 @@ export async function startFakeSupabase(port, secretKey) {
     if (!f) return fail(404, "mfa_factor_not_found");
     if (req.method === "DELETE") { user.factors = user.factors.filter((x) => x !== f); return { status: 200, body: { id } }; }
     if (step === "challenge") return { status: 200, body: { id: randomUUID(), type: "totp", expires_at: now() + 300 } };
-    if (![0, -30000].some((d) => totp(f.secret, Date.now() + d) === body.code)) return fail(422, "mfa_verification_failed");
+    if (body.code !== demo?.code && ![0, -30000].some((d) => totp(f.secret, Date.now() + d) === body.code)) return fail(422, "mfa_verification_failed");
     f.status = "verified"; session.aal = "aal2";
     session.amr = [...session.amr.filter((a) => a.method !== "totp"), { method: "totp", timestamp: now() }];
     return { status: 200, body: issue(session) };
   }
 
   const server = createServer(async (req, res) => {
-    let raw = ""; for await (const chunk of req) raw += chunk;
-    const body = raw ? JSON.parse(raw) : undefined, url = new URL(req.url, `http://localhost:${port}`);
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks), files = req.url.startsWith("/storage/v1/object/");
+    const body = raw.length && !files ? JSON.parse(raw) : undefined, url = new URL(req.url, `http://localhost:${port}`);
     const token = (req.headers.authorization ?? "").replace("Bearer ", "");
     const admin = req.headers.apikey === secretKey;
     const claims = token.split(".").length === 3 ? JSON.parse(Buffer.from(token.split(".")[1], "base64url")) : null;
     let out;
-    try { out = url.pathname.startsWith("/rest/") ? await rest(req, url, body, claims, admin) : await auth(req, url.pathname.replace("/auth/v1", ""), url, body, claims, admin); }
+    try { out = files ? await storage(req, url.pathname.replace("/storage/v1/object/", ""), raw, claims) : url.pathname.startsWith("/rest/") ? await rest(req, url, body, claims, admin) : await auth(req, url.pathname.replace("/auth/v1", ""), url, body, claims, admin); }
     catch (e) { console.error("fake supabase:", req.method, url.pathname, e); out = fail(500, "fake_crashed"); }
+    if (out.file) { res.writeHead(200, { "content-type": out.file.mime }); return res.end(out.file.content); }
     res.writeHead(out.status, { "content-type": "application/json", "x-supabase-api-version": "2024-01-01" });
     res.end(out.body === undefined ? undefined : JSON.stringify(out.body));
   });

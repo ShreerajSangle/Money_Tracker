@@ -5,7 +5,11 @@ import { X } from "lucide-react";
 import type { MoneyState } from "@/app/actions/money";
 
 const CloseSheet = createContext<(() => void) | null>(null);
-const show = (el: HTMLDialogElement | null) => { if (el && !el.open) el.showModal(); };
+const show = (el: HTMLDialogElement | null) => {
+  if (!el || el.open) return;
+  el.showModal();
+  el.querySelector<HTMLInputElement>('input[name="text"]')?.focus(); // adding spending: start typing straight away
+};
 
 /** A button that opens a form. A window on a laptop, a sheet from the bottom on a phone. */
 export function Sheet({ title, trigger, className = "button", label, children }: { title: string; trigger: ReactNode; className?: string; label?: string; children: ReactNode }) {
