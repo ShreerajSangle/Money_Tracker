@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { tables } from "../../scripts/backup.mjs";
+import { seal, tables, unseal } from "../../scripts/backup.mjs";
 import { startFakeSupabase } from "../e2e/fake-supabase.mjs";
 import { moneySeed } from "./harness";
 
@@ -82,6 +82,18 @@ describe("backup", () => {
     expect(await total(empty, "select 1 from auth.users")).toEqual([]);
     await empty.db.exec("alter table bills drop constraint broken");
   });
+
+  it("restores a backup made before smart entry", async () => {
+    const copy = unseal(readFileSync(file), passphrase), old = join(folder, "old");
+    delete copy.rows.uploads; delete copy.rows.drafts; copy.receipts = {};
+    for (const row of copy.rows.transactions) for (const added of ["parts", "items", "dismissed"]) delete row[added];
+    writeFileSync(old, seal(copy, passphrase));
+    const fresh = await startFakeSupabase(54393, secret, undefined);
+    try {
+      expect(await run(54393, ["restore", old])).toMatchObject({ code: 0, out: expect.stringContaining("Restored 3 people") });
+      expect(await all(fresh, "bank_balance")).toEqual(await all(live, "bank_balance"));
+    } finally { await fresh.close(); }
+  }, 40_000);
 
   it("puts every record, total and receipt back exactly", async () => {
     const { code, out } = await run(to, ["restore", file]);

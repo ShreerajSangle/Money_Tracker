@@ -85,7 +85,7 @@ export async function putBack(db, copy) {
     }
     const reset = new Date().toISOString();
     for (const table of tables) {
-      let rows = copy.rows[table].map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => !madeByDatabase[table]?.includes(k))));
+      let rows = (copy.rows[table] ?? []).map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => !madeByDatabase[table]?.includes(k))));
       if (table === "members") rows = rows.map((m) => ({ ...m, status: m.status === "removed" ? "removed" : "invited", access_reset_at: reset }));
       if (table === "transactions") rows.sort((a, b) => (a.shared_id ? 1 : 0) - (b.shared_id ? 1 : 0)); // the shared cost before what is owed for it
       for (let i = 0; i < rows.length; i += 500) ok(await db.from(table).insert(rows.slice(i, i + 500)));
