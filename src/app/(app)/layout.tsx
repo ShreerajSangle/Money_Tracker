@@ -28,10 +28,10 @@ async function addDetails() {
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   // Pages do their own access checks. This only decides what the menu shows.
-  const [{ member }, add, jar] = await Promise.all([getAccess(), addDetails(), cookies()]);
+  const [{ owner }, add, jar] = await Promise.all([getAccess(), addDetails(), cookies()]);
   return (
     <CurrencyProvider currency={add?.currency ?? "EUR"} zone={add?.zone}>
-      <Menu owner={member?.role === "owner"} dark={jar.get("theme")?.value === "dark"} add={add} />
+      <Menu owner={owner} dark={jar.get("theme")?.value === "dark"} add={add} />
       <div className="px-4 pb-32 pt-4 md:pb-6 md:pl-40 md:pr-6 md:pt-7">
         <div className="mx-auto max-w-[80rem]">
           <Logo className="mb-4 md:hidden" />

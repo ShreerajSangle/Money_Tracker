@@ -11,6 +11,7 @@ await run(150, async (db, fake) => {
   const headers = (await stranger.goto(`${site}/sign-in`)).headers();
   assert.match(headers["content-security-policy"], /script-src 'self' 'nonce-[^']+' 'strict-dynamic';/);
   assert.match(headers["cache-control"], /no-store/);
+  assert.deepEqual(["cross-origin-resource-policy", "x-frame-options", "x-content-type-options"].map((h) => headers[h]), ["same-origin", "DENY", "nosniff"]);
   await shot(stranger, "sign-in");
   step("signed-out visitors reach none of the private pages");
 
@@ -58,8 +59,18 @@ await run(150, async (db, fake) => {
   let ana = await visitor();
   const anaSecret = await join(ana, await makeInvite("Ana"), "purple monkey dishwasher sky");
   await owner.goto(`${site}/admin`); await shot(owner, "admin");
-  await ana.goto(`${site}/admin`); await at(ana, "/start"); // sent home, and home asks a new member to set up
-  step("a member joins, and cannot open Admin");
+  const noAdmin = async (page, who) => {
+    await page.goto(`${site}/admin`); await page.getByRole("heading", { name: "There’s nothing here." }).waitFor();
+    assert.ok(!/Who has access|Invite someone|Recent activity/.test(await page.content()), `${who} is told nothing about Admin`);
+    await page.goto(`${site}/account`); assert.equal(await page.locator('a[href="/admin"]').count(), 0, `${who} sees no link to Admin`);
+  };
+  await noAdmin(ana, "a member");
+  // Even the owner's role isn't enough without the one address.
+  await db.query("update members set role = 'member' where role = 'owner'"); await db.query("update members set role = 'owner' where display_name = 'Ana'");
+  await noAdmin(ana, "someone given the role");
+  await db.query("update members set role = 'member' where display_name = 'Ana'"); await db.query("update members set role = 'owner' where display_name = 'Owner'");
+  await owner.goto(`${site}/admin`); await owner.getByRole("heading", { name: "Who has access." }).waitFor(); await owner.getByText("Nobody was stopped").waitFor();
+  step("a member joins, and to anyone but the owner’s address there is no Admin");
 
   const thief = await visitor();
   await thief.goto(`${site}/sign-in`);
@@ -69,6 +80,23 @@ await run(150, async (db, fake) => {
   await press(thief, "Continue"); await at(thief, "/verify"); await shot(thief, "verify");
   for (const path of ["/", "/spending", "/account"]) { await thief.goto(site + path); assert.equal(new URL(thief.url()).pathname, "/verify", path); }
   step("a stolen password gets no further than the code screen");
+
+  // Guessing, from somewhere else than Ana's own connection.
+  const guesser = await visitor({ extraHTTPHeaders: { "x-real-ip": "198.51.100.9" } }), guess = async (page, password) => {
+    await page.goto(`${site}/sign-in`); await page.getByLabel("Email").fill("ana@example.com"); await page.getByLabel("Password").fill(password); await press(page, "Continue");
+  };
+  for (let i = 0; i < 5; i++) { await guess(guesser, `wrong guess number ${i}`); await guesser.getByText("don’t match").waitFor(); }
+  await guess(guesser, "purple monkey dishwasher sky"); await guesser.getByText("Too many attempts. Try again in 15 minutes.").waitFor(); await shot(guesser, "stopped");
+  assert.equal(new URL(guesser.url()).pathname, "/sign-in", "even the right password is refused by then");
+  assert.equal((await db.query("select count(*)::int n from private.tries where key !~ '^[0-9a-f]{64}$'")).rows[0].n, 0, "nothing says who it was");
+  await guess(thief, "purple monkey dishwasher sky"); await at(thief, "/verify"); // someone else's connection still works
+  const sixDigits = async (code) => { await thief.goto(`${site}/verify`); await thief.getByLabel("6-digit code").fill(code); await press(thief, "Unlock"); };
+  await db.query("delete from private.tries where kind = 'code'"); // she mistyped one while joining, and that counts too
+  for (let i = 0; i < 5; i++) { await sixDigits("000000"); await thief.getByText("That code didn’t work").waitFor(); }
+  await sixDigits(totp(anaSecret)); await thief.getByText("Too many attempts. Try again in 15 minutes.").waitFor();
+  await owner.goto(`${site}/admin`); for (const what of ["Password guesses", "6-digit code guesses"]) await owner.getByText(what).waitFor(); await shot(owner, "admin-stopped");
+  await db.query("update private.tries set started_at = started_at - interval '16 minutes'");
+  step("guessing stops after five tries, without locking anyone else out, and the owner can see it");
 
   const signIn = async (page) => {
     await page.goto(`${site}/sign-in`); await page.getByLabel("Email").fill("ana@example.com"); await page.getByLabel("Password").fill("purple monkey dishwasher sky");
@@ -123,6 +151,11 @@ await run(150, async (db, fake) => {
   assert.deepEqual([await files(her.user_id), await files(me.user_id)], [0, 2], "her files are gone, the owner’s are not");
   await anaAgain.goto(`${site}/spending`); await at(anaAgain, "/sign-in");
   step("someone can delete their own account, and only theirs");
+
+  const downloads = [];
+  for (let i = 0; i < 11; i++) downloads.push((await owner.request.get(`${site}/account/examples`)).status());
+  assert.deepEqual(downloads, [...Array(10).fill(200), 429]);
+  step("downloads stop after ten in an hour");
 
   const lost = await owner.goto(`${site}/nothing-here`); assert.equal(lost.status(), 404);
   await owner.getByRole("heading", { name: "There’s nothing here." }).waitFor(); assert.match(await owner.title(), /Page not found/);

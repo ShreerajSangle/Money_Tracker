@@ -26,7 +26,9 @@ const paid = (more: Partial<Movement> = {}): Movement => {
 const known = (more: Partial<Known> = {}): Known => ({ today, openedOn: "2026-10-01", currency: "EUR", money, payments: [], fromStatement: new Set(), lent: new Map(), budgets, savings, bills: [], owed: [], ...more });
 const codes = (d: Draft, k = known(), others: Draft[] = []) => checkDraft(d, k, others).map((w) => w.code);
 
+const day = { used: 0, most: 100 }; // the daily cap, counted in the database when it is real
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/limits", () => ({ takeTurn: async () => (day.used >= day.most ? 5000 : (day.used++, 0)) }));
 
 describe("a photo read by the app", () => {
   const word = (text: string, x0: number, y0: number, sure = 95, x1 = x0 + text.length * 14): Word => ({ text, sure, x0, y0, x1, y1: y0 + 24 });
@@ -71,7 +73,7 @@ describe("asking Groq", () => {
     vi.stubEnv("GROQ_API_KEY", "k"); vi.stubEnv("DEFAULT_MODELS", ""); vi.resetModules();
     const models: string[] = [];
     vi.stubGlobal("fetch", async (_: string, init: { body: string }) => { models.push(JSON.parse(init.body).model); const [status, body, headers] = replies.shift()!; return new Response(JSON.stringify(body), { status, headers }); });
-    const { askGroq } = await import("@/lib/smart/groq"), ask = () => askGroq({ model: "text", system: "s", user: "u" }).catch((e) => `${e.message} ${e.seconds ?? ""}`.trim());
+    const { askGroq } = await import("@/lib/smart/groq"), ask = () => askGroq({ person: "ana", model: "text", system: "s", user: "u" }).catch((e) => `${e.message} ${e.seconds ?? ""}`.trim());
     return { models, ask };
   };
   const yes: [number, object] = [200, { choices: [{ finish_reason: "stop", message: { content: "ok" } }] }], limit = (s: number): [number, object, HeadersInit] => [429, {}, { "retry-after": String(s) }];
@@ -82,6 +84,11 @@ describe("asking Groq", () => {
   });
   it("says the shortest wait when both are at their limit, and then stops asking", async () => {
     const g = await asked(limit(600), limit(90)); expect(await g.ask()).toBe("Groq is busy 90"); expect(await g.ask()).toBe("Groq is busy 90"); expect(g.models).toHaveLength(2);
+  });
+  it("sends nothing once the day’s cap is used up", async () => {
+    const g = await asked(yes, yes); day.used = day.most - 1;
+    expect(await g.ask()).toBe("ok"); expect(await g.ask()).toBe("Groq is busy 5000"); expect(await g.ask()).toMatch(/^Groq is busy (5000|4999)$/);
+    expect(g.models).toHaveLength(1); day.used = 0;
   });
 });
 

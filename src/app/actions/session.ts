@@ -3,6 +3,8 @@
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getAccess, requireMember } from "@/lib/access";
+import { hasLeaked } from "@/lib/leaked";
+import { connection, giveBack, refusal } from "@/lib/limits";
 import { deleteAllReceipts } from "@/lib/receipts";
 import { hasFreshCode, mfaAt, safeNext } from "@/lib/session-rules";
 import { deleteAccount, othersHaveAccess } from "@/lib/supabase/admin";
@@ -12,12 +14,17 @@ export type FormState = { error?: string; setup?: { factorId: string; qr: string
 
 const codeRule = z.string().transform((v) => v.replace(/\s/g, "")).pipe(z.string().regex(/^\d{6}$/));
 const tooMany = "Too many attempts. Wait a minute, then try again.";
+/** Counted before the answer is known, so many guesses at once can't slip past. Only a wrong one stays counted. */
+const wrong = (error: { status?: number } | null) => !!error?.status && error.status >= 400 && error.status < 500 && error.status !== 429;
 
 export async function signIn(_: FormState, form: FormData): Promise<FormState> {
   const input = z.object({ email: z.email().max(254), password: z.string().min(1).max(200) })
     .safeParse({ email: form.get("email"), password: form.get("password") });
   if (!input.success) return { error: "Enter your email and password." };
+  const who = [`${input.data.email.toLowerCase()} ${await connection()}`, await connection()], refused = await refusal("password", ...who);
+  if (refused) return { error: refused };
   const { error } = await (await userClient()).auth.signInWithPassword(input.data);
+  if (!wrong(error)) await giveBack("password", ...who);
   // The same message for every cause, so nobody can find out who has an account.
   if (error) return { error: error.status === 429 ? tooMany : "That email and password don’t match." };
   redirect("/verify");
@@ -29,7 +36,10 @@ export async function openInvite(_: FormState, form: FormData): Promise<FormStat
     .safeParse({ type: form.get("type"), token: form.get("token") });
   const expired = { error: "This link has expired or was already used. Ask for a new one." };
   if (!input.success) return expired;
+  const from = await connection(), refused = await refusal("link", from);
+  if (refused) return { error: refused };
   const { error } = await (await userClient()).auth.verifyOtp({ type: input.data.type, token_hash: input.data.token });
+  if (!wrong(error)) await giveBack("link", from);
   if (error) return expired;
   redirect("/set-up");
 }
@@ -48,6 +58,7 @@ export async function choosePassword(_: FormState, form: FormData): Promise<Form
   if (typeof password !== "string" || password.length < 14) return { error: "Use at least 14 characters. A few random words work well." };
   if (new TextEncoder().encode(password).length > 72) return { error: "That is too long. Use 72 characters or fewer." };
   if (password !== form.get("again")) return { error: "The two passwords don’t match." };
+  if (await hasLeaked(password)) return { error: "That password has been in a known leak, so it’s easy to guess. Choose another." };
   const { error } = await db.auth.updateUser({ password });
   if (error && error.code !== "same_password") return { error: "That password wasn’t accepted. Try a less common one." };
   redirect("/set-up/authenticator");
@@ -78,7 +89,10 @@ export async function confirmAuthenticator(state: FormState, form: FormData): Pr
   const code = codeRule.safeParse(form.get("code"));
   const factorId = z.uuid().safeParse(form.get("factorId"));
   if (!code.success || !factorId.success) return { ...state, error: "Enter the 6 digits from your app." };
+  const person = access.claims!.sub, refused = await refusal("code", person);
+  if (refused) return { ...state, error: refused };
   const { error } = await access.db.auth.mfa.challengeAndVerify({ factorId: factorId.data, code: code.data });
+  if (!wrong(error)) await giveBack("code", person);
   if (error) return { ...state, error: error.status === 429 ? tooMany : "That code didn’t work. Try the newest one." };
   if (joining) {
     const { error: joinError } = await access.db.rpc("finish_joining");
@@ -99,7 +113,10 @@ export async function verifyCode(_: FormState, form: FormData): Promise<FormStat
   const chosen = verified.find((f) => f.id === form.get("factorId")) ?? verified[0];
   if (!chosen) return { error: "No authenticator is set up. Ask for a reset link." };
   const firstTime = mfaAt(claims) === null;
+  const refused = await refusal("code", claims.sub);
+  if (refused) return { error: refused };
   const { error } = await db.auth.mfa.challengeAndVerify({ factorId: chosen.id, code: code.data });
+  if (!wrong(error)) await giveBack("code", claims.sub);
   if (error) return { error: error.status === 429 ? tooMany : "That code didn’t work. Try the newest one." };
   if (firstTime) await db.rpc("log_activity", { activity: "signed_in" });
   redirect(safeNext(form.get("next")));

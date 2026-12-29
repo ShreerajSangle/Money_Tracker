@@ -12,6 +12,7 @@ export default function Page() {
         <li>Your name, email address, and a scrambled form of your password.</li>
         <li>The money records you add: payments, pay, budgets, bills, goals, debts and savings.</li>
         <li>Receipts, statements and photos of your goals that you choose to add, and what was read from receipts and statements.</li>
+        <li>To stop people guessing passwords, a scrambled form of your email and network address each time someone signs in. It’s cleared once it’s a day old.</li>
         <li>When you signed in, downloaded your records, or had your access changed.</li>
       </ul>
       <h2>Who can see it</h2>
@@ -20,6 +21,7 @@ export default function Page() {
       <ul>
         <li><b>Supabase</b> stores the records, receipts, photos and sign-ins.</li>
         <li><b>Vercel</b> runs the site, and handles technical details of each visit, such as your network address.</li>
+        <li><b>Have I Been Pwned</b> checks whether a password you choose is in a known leak. It gets five characters of a scrambled form, never the password.</li>
         <li><b>Groq</b>, an outside AI service, only if you turn on Smart entry. It gets text from your photos and PDFs, sometimes the photo itself, and the names and amounts of payments the app can’t sort. Account shows the full list before you turn it on.</li>
       </ul>
       <h2>How long</h2>

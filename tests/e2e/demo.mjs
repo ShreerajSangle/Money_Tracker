@@ -48,7 +48,7 @@ await add("update transactions set delta_cents = delta_cents + 78000 - (select s
 
 // Only this computer can reach it.
 const next = spawn("node_modules/.bin/next", ["start", "-p", String(app), "-H", "localhost"], { stdio: "inherit",
-  env: { ...process.env, SUPABASE_URL: `http://127.0.0.1:${api}`, SUPABASE_PUBLISHABLE_KEY: "demo-publishable", SUPABASE_SECRET_KEY: "demo-secret", SITE_URL: site } });
+  env: { ...process.env, SUPABASE_URL: `http://127.0.0.1:${api}`, SUPABASE_PUBLISHABLE_KEY: "demo-publishable", SUPABASE_SECRET_KEY: "demo-secret", SITE_URL: site, OWNER_EMAIL: email } });
 console.log(`\nDemo: ${site}\nEmail ${email}, password ${password}, code ${code}\n`);
 const stop = () => { next.kill(); process.exit(0); };
 process.on("SIGINT", stop); process.on("SIGTERM", stop); next.on("exit", () => process.exit(1));

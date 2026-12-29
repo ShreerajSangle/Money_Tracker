@@ -9,6 +9,7 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "same-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  { key: "Cross-Origin-Resource-Policy", value: "same-origin" }, // no other site can show or load anything from here
   { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
 ];
 

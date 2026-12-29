@@ -2,12 +2,15 @@ import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/access";
 import { categoryName } from "@/lib/smart/entry";
 import { reviewedBy } from "@/lib/smart/suggest";
+import { refusal } from "@/lib/limits";
 import { hasFreshCode } from "@/lib/session-rules";
 
 /** The signed-in person's own reviewed entries, one per line: what was read, what was suggested, and what they confirmed. */
 export async function GET() {
   const { db, claims } = await requireMember("/account");
   if (!hasFreshCode(claims)) redirect("/verify?next=%2Faccount");
+  const refused = await refusal("download", claims.sub);
+  if (refused) return new Response(refused, { status: 429, headers: { "cache-control": "private, no-store" } });
   const [reviewed, budgets] = await Promise.all([reviewedBy(db), db.from("categories").select("id, name")]);
   if (budgets.error) throw new Error("Could not load your records");
   const { error } = await db.rpc("log_activity", { activity: "downloaded" });

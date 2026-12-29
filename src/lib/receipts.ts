@@ -1,5 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { MAX_STORED } from "@/lib/limit-rules";
+import { giveBack, refusal } from "@/lib/limits";
+import { tooDetailed } from "@/lib/picture-size";
 import type { userClient } from "@/lib/supabase/server";
 
 type Db = Awaited<ReturnType<typeof userClient>>;
@@ -22,8 +25,15 @@ export async function storeReceipt(db: Db, person: string, file: FormDataEntryVa
   const bytes = new Uint8Array(await file.arrayBuffer()), type = typeOf(bytes);
   if (!type) return { path: null, error: "Add a photo or a PDF. Other files can’t be kept here." };
   if (photoOnly && type === "pdf") return { path: null, error: "Add a photo, not a PDF." };
+  if (type !== "pdf" && tooDetailed(bytes, type)) return { path: null, error: "That picture is too large to open safely. Try a smaller one." };
+  const { data: kept, error: unknown } = await db.rpc("stored_bytes");
+  if (unknown) return { path: null, error: "The file wasn’t saved. Try again in a moment." };
+  if (Number(kept) + bytes.length > MAX_STORED) return { path: null, error: "Your files take up 200 MB, the most there’s room for. Delete a few receipts first." };
+  const refused = await refusal("file", person);
+  if (refused) return { path: null, error: refused };
   const path = `${person}/${randomUUID()}.${type}`;
   const { error } = await db.storage.from("receipts").upload(path, bytes, { contentType: receiptTypes[type] });
+  if (error) await giveBack("file", person);
   return error ? { path: null, error: "The file wasn’t saved. Try again in a moment." } : { path };
 }
 

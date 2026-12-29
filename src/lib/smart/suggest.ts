@@ -80,7 +80,7 @@ export async function askWaiting(m: Money): Promise<number> {
   let answers: ReturnType<typeof toAnswers> = null;
   try {
     const list = drafts.map((d, n) => ({ n, name: d.seen.label.slice(0, 80), direction: d.seen.out === null ? "unknown" : d.seen.out ? "out" : "in", amount: d.seen.cents === null ? null : d.seen.cents / 100 }));
-    answers = toAnswers(JSON.parse(await askGroq({ model: "text", system: namePrompt(hints), user: JSON.stringify(list), schema: answersSchema(kinds, places.map((p) => p.name)) })), places);
+    answers = toAnswers(JSON.parse(await askGroq({ person: m.member.user_id, model: "text", system: namePrompt(hints), user: JSON.stringify(list), schema: answersSchema(kinds, places.map((p) => p.name)) })), places);
   } catch (e) {
     if (e instanceof Busy) return e.seconds;
     // Try again later, but not for ever. After that it is for the person to say.

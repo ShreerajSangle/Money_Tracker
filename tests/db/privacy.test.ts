@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_DAYS } from "@/lib/session-rules";
@@ -15,7 +17,8 @@ let db: PGlite;
 beforeAll(async () => {
   template = await freshDatabase();
   await template.exec(`
-    insert into auth.users (id) values ('${owner}'), ('${ana}'), ('${ben}');
+    insert into auth.users (id, email) values ('${owner}', 'Owner@example.com'), ('${ana}', 'ana@example.com'), ('${ben}', 'ben@example.com');
+    select set_owner_email('owner@example.com');
     insert into members (user_id, display_name, role, status, access_reset_at) values
       ('${owner}', 'Owner', 'owner', 'active', now() - interval '1 day'),
       ('${ana}', 'Ana', 'member', 'active', now() - interval '1 day'),
@@ -403,6 +406,111 @@ describe("membership", () => {
   });
 });
 
+describe("admin", () => {
+  const seesEveryone = async () => (await count(cleared(owner), "members")) === 3;
+
+  it("belongs to one email address, whatever the role says", async () => {
+    expect(await seesEveryone()).toBe(true);
+    await db.exec(`update auth.users set email = 'someone.else@example.com' where id = '${owner}'`);
+    expect(await seesEveryone()).toBe(false);
+    // The right address without the role is no use either.
+    await db.exec(`update auth.users set email = null where id = '${owner}'; update auth.users set email = 'owner@example.com' where id = '${ana}'`);
+    expect(await count(cleared(ana), "members")).toBe(1);
+  });
+
+  it("is closed to everyone when no address is set", async () => {
+    await db.exec("delete from private.owner");
+    expect(await seesEveryone()).toBe(false);
+    expect(await count(cleared(owner), "transactions")).toBe(5); // their own money still opens
+  });
+
+  it("can’t be claimed by anyone signed in, or read by them", async () => {
+    for (const who of [cleared(ana), cleared(owner), null]) {
+      await expect(as(db, who, "select set_owner_email('ana@example.com')")).rejects.toThrow(/permission denied/);
+      await expect(as(db, who, "select * from private.owner")).rejects.toThrow(/permission denied/);
+    }
+    await expect(db.exec("insert into private.owner (email) values ('ana@example.com')")).rejects.toThrow(/duplicate key/);
+  });
+
+  it("takes the address of whoever is already the owner when this is first added", async () => {
+    // Runs the same statement as the migration, which is where no address may be written down.
+    const sql = readFileSync(join(import.meta.dirname, "../../supabase/migrations/20261230000200_admin_and_limits.sql"), "utf8").match(/^insert into private\.owner[\s\S]*?;/m)![0];
+    await db.exec(`delete from private.owner; ${sql}`);
+    expect((await db.query("select email from private.owner")).rows).toEqual([{ email: "owner@example.com" }]);
+  });
+});
+
+describe("limits", () => {
+  const server = <T,>(sql: string, params: unknown[] = []) => db.transaction(async (tx) => { await tx.exec("set local role service_role"); return (await tx.query<{ said: T }>(sql, params)).rows[0].said; });
+  const turn = (kind: string, keys: string[], most: number[], seconds = 900) => server<number>("select take_turn($1, $2, $3, $4) as said", [kind, keys.map(hash), most, seconds]);
+  const back = (kind: string, keys: string[]) => server("select give_back($1, $2) as said", [kind, keys.map(hash)]);
+  const hash = (who: string) => who.padEnd(64, "0").replace(/[^0-9a-f]/g, "a");
+  const later = (interval: string) => db.exec(`update private.tries set started_at = started_at - interval '${interval}', stopped_at = stopped_at - interval '${interval}'`);
+
+  it("stop at the number, say how long to wait, and start afresh afterwards", async () => {
+    for (let i = 0; i < 5; i++) expect(await turn("password", ["b1", "c1"], [5, 20])).toBe(0);
+    const wait = await turn("password", ["b1", "c1"], [5, 20]);
+    expect(wait).toBeGreaterThan(890); expect(wait).toBeLessThanOrEqual(900);
+    expect(await turn("password", ["b2", "c1"], [5, 20])).toBe(0); // another email, same connection
+    expect(await turn("password", ["b1", "c1"], [5, 20])).toBeGreaterThan(0);
+    await later("16 minutes");
+    expect(await turn("password", ["b1", "c1"], [5, 20])).toBe(0);
+  });
+
+  it("don’t let a stranger lock someone out from another connection", async () => {
+    for (let i = 0; i < 9; i++) await turn("password", ["e1 stranger", "c1"], [5, 20]);
+    expect(await turn("password", ["e1 home", "c2"], [5, 20])).toBe(0);
+  });
+
+  it("stop one connection trying many emails, and a refusal uses nothing up", async () => {
+    for (let i = 0; i < 20; i++) expect(await turn("password", [`d${i}`, "c1"], [5, 20])).toBe(0);
+    for (let i = 0; i < 9; i++) expect(await turn("password", ["f1", "c1"], [5, 20])).toBeGreaterThan(0);
+    expect(await turn("password", ["f1", "c2"], [5, 20])).toBe(0);
+    expect((await db.query("select used from private.tries where key = $1", [hash("f1")])).rows).toEqual([{ used: 1 }]);
+  });
+
+  it("hand a turn back when it wasn’t a wrong guess, and never below nothing", async () => {
+    for (let i = 0; i < 12; i++) { expect(await turn("code", ["a1"], [5])).toBe(0); await back("code", ["a1"]); }
+    await back("code", ["a1"]); await back("code", ["a1"]);
+    for (let i = 0; i < 5; i++) expect(await turn("code", ["a1"], [5])).toBe(0);
+    expect(await turn("code", ["a1"], [5])).toBeGreaterThan(0);
+  });
+
+  it("forget everything after a day", async () => {
+    await turn("password", ["b1", "c1"], [5, 20]); await later("25 hours"); await turn("link", ["c9"], [10]);
+    expect((await db.query("select kind from private.tries")).rows).toEqual([{ kind: "link" }]);
+  });
+
+  it("keep only scrambled forms", async () => {
+    await expect(server("select take_turn('password', '{ana@example.com}', '{5}', 900) as said")).rejects.toThrow(/check constraint/);
+  });
+
+  it("are out of reach of everyone but the server", async () => {
+    for (const who of [cleared(ana), cleared(owner), null]) {
+      await expect(as(db, who, `select take_turn('code', '{${hash("a1")}}', '{5}', 900)`)).rejects.toThrow(/permission denied/);
+      await expect(as(db, who, `select give_back('code', '{${hash("a1")}}')`)).rejects.toThrow(/permission denied/);
+      await expect(as(db, who, "select * from private.tries")).rejects.toThrow(/permission denied/);
+    }
+  });
+
+  it("tell the owner how often someone was stopped, and nobody else", async () => {
+    for (let i = 0; i < 8; i++) await turn("password", ["b1", "c1"], [5, 20]);
+    for (let i = 0; i < 7; i++) await turn("ai", ["b1"], [5]);
+    const seen = async (who: Session | null) => (await as<{ said: { kind: string; times: number }[] }>(db, who, "select stopped_tries() as said")).rows[0].said;
+    expect((await seen(cleared(owner))).map(({ kind, times }) => [kind, times])).toEqual([["password", 3]]); // using up the AI isn't an attack
+    expect(await seen(cleared(ana))).toEqual([]);
+    expect(await seen({ sub: owner, aal: "aal1" })).toEqual([]);
+    await expect(seen(null)).rejects.toThrow(/permission denied/);
+  });
+
+  it("add up only the person’s own files", async () => {
+    await db.exec(`update storage.objects set metadata = '{"size": 1000}'; insert into storage.objects (bucket_id, name, metadata) values ('receipts', '${ana}/b.pdf', '{"size": 234}'), ('receipts', '${ana}/c.jpg', null)`);
+    const kept = async (who: string) => Number((await as<{ said: number }>(db, cleared(who), "select stored_bytes() as said")).rows[0].said);
+    expect([await kept(ana), await kept(ben)]).toEqual([1234, 1000]);
+    await expect(as(db, null, "select stored_bytes()")).rejects.toThrow(/permission denied/);
+  });
+});
+
 describe("many at once", () => {
   const draftOf = (who: string) => `8${who.slice(1)}`;
   const uploadOf = async (who: string) => (await db.query<{ id: string }>("select id from uploads where user_id = $1", [who])).rows[0].id;
@@ -459,9 +567,17 @@ describe("activity log", () => {
   });
 });
 
-it("protects every table in the public schema", async () => {
-  const { rows } = await db.query("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity");
+it("protects every table, and gives strangers nothing", async () => {
+  const { rows } = await db.query("select relname from pg_class where relnamespace in ('public'::regnamespace, 'private'::regnamespace) and relkind = 'r' and not relrowsecurity");
   expect(rows).toEqual([]);
+  const bare = await db.query("select c.relname from pg_class c where relnamespace = 'public'::regnamespace and relkind = 'r' and not exists (select 1 from pg_policy p where p.polrelid = c.oid)");
+  expect(bare.rows).toEqual([]);
+  // Views run as whoever asks, so they can't be a way round the rules.
+  const views = await db.query("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'v' and not coalesce('security_invoker=true' = any (reloptions), false)");
+  expect(views.rows).toEqual([]);
+  const open = await db.query(`select relname as name from pg_class where relnamespace in ('public'::regnamespace, 'private'::regnamespace) and relkind in ('r', 'v') and has_table_privilege('anon', oid, 'select, insert, update, delete')
+    union all select proname from pg_proc where pronamespace in ('public'::regnamespace, 'private'::regnamespace) and prosecdef and has_function_privilege('anon', oid, 'execute')`);
+  expect(open.rows).toEqual([]);
 });
 
 describe("deleting an account", () => {

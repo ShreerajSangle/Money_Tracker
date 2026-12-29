@@ -4,7 +4,7 @@ A private, invite-only place to see where your money goes, what changed, and whe
 
 - **Menu:** Overview, Spending, Budgets, Plan (Bills, Goals, Debts, Accounts) and Reports.
 - **Open to anyone:** the front page (`/`, shown from `src/app/(public)/tour`), Privacy, Terms, Cookies, Delete your data and Contact. Everything else needs a sign-in. Read the legal pages yourself before going live: they describe what the code does, and no lawyer has checked them.
-- **Signing in:** a password and a code, then not again for 30 days on that device unless you sign out. The limit is in `src/lib/session-rules.ts` and in the database, and both must agree. Admin, downloads, a new authenticator and deleting an account ask for a code from the last five minutes.
+- **Signing in:** a password and a code, then not again for 30 days on that device unless you sign out. The limit is in `src/lib/session-rules.ts` and in the database, and both must agree. Admin opens only for the owner’s own email address. Admin, downloads, a new authenticator and deleting an account ask for a code from the last five minutes.
 
 ## Connect Supabase
 
@@ -22,6 +22,8 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
    ```bash
    node --env-file=.env.local scripts/owner-link.mjs you@example.com "Your name"
    ```
+
+   Set `OWNER_EMAIL` to the same address in `.env.local` and in Vercel: Admin opens for nobody else, and for nobody at all without it.
 
    Open the link it prints, choose a password, connect your authenticator, then enter what you already have, your budgets and your pay schedule. If you ever lose every device, run it with `--recover` instead.
 
@@ -61,6 +63,23 @@ It prints your own link to get back in. Supabase never gives out passwords or au
 | `pnpm test:e2e` | Builds the app and walks through login and every money screen in Chrome, against stand-ins for Supabase and Groq. Add `SHOTS=<folder>` to save pictures |
 | `pnpm typecheck` / `pnpm lint` | Code checks |
 
+## Limits
+
+They stop guessing and runaway costs. The numbers are in `src/lib/limit-rules.ts`, and the counting is in the database.
+
+| What | Most allowed |
+|---|---|
+| Wrong passwords | 5 for one email from one connection in 15 minutes, 20 from one connection |
+| Wrong codes | 5 for one person in 15 minutes |
+| Bad invite links | 10 from one connection in 15 minutes |
+| Downloads | 10 for one person in an hour |
+| Files | 40 for one person in a day, 200 MB in all |
+| Requests to Groq | 100 for one person in a day, 300 for the whole site |
+
+Run a migration before deploying code that needs it: sign-in stays shut when tries can't be counted.
+
+If a key ever gets out, make a new one in Supabase or Groq, put it in Vercel, redeploy, then delete the old one.
+
 ## How the money works
 
 - The balance is never stored. It is the sum of `transactions`, so undo always works.
@@ -93,4 +112,5 @@ It prints your own link to get back in. Supabase never gives out passwords or au
 - `src/lib/smart/groq.ts` is the only file that talks to Groq, and nothing calls it for someone who has Smart entry off.
 - Deleting an account removes that person’s files, then their sign-in, and the database deletes the rest. A new table must reference `members` with `on delete cascade`, and be in the list in `tests/db/privacy.test.ts`. Backups made earlier still hold a copy.
 - Never log the contents of a file, a payment or a reply from Groq.
-- Every private page and action starts with `requireMember()` or `requireOwner()`.
+- Every private page and action starts with `requireMember()` or `requireOwner()`. `tests/unit/guards.test.ts` fails if one doesn't, or if a key or a real email address gets into the code.
+- A webhook must check the sender's signature before it does anything. There are none yet.

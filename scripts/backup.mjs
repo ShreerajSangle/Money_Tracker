@@ -99,6 +99,7 @@ export async function putBack(db, copy) {
   }
   const owner = copy.rows.members.find((m) => m.role === "owner");
   const { email } = copy.users.find((u) => u.id === owner.user_id);
+  ok(await db.rpc("set_owner_email", { address: email }));
   return ok(await db.auth.admin.generateLink({ type: "recovery", email })).properties.hashed_token;
 }
 

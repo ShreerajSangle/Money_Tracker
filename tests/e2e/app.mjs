@@ -11,7 +11,7 @@ import { startFakeSupabase, totp } from "./fake-supabase.mjs";
 const app = Number(process.env.E2E_PORT ?? 3177), api = app + 20000, groq = app + 30000, shots = process.env.SHOTS;
 export const groqPort = groq;
 export const site = `http://localhost:${app}`;
-const env = { ...process.env, SUPABASE_URL: `http://127.0.0.1:${api}`, SUPABASE_PUBLISHABLE_KEY: "test-publishable", SUPABASE_SECRET_KEY: "test-secret", SITE_URL: site,
+const env = { ...process.env, SUPABASE_URL: `http://127.0.0.1:${api}`, SUPABASE_PUBLISHABLE_KEY: "test-publishable", SUPABASE_SECRET_KEY: "test-secret", SITE_URL: site, LEAKED_PASSWORDS_URL: `http://127.0.0.1:${api}`,
   // Always the pretend one, so a real key in .env.local is never used here.
   GROQ_API_KEY: "test-groq-key", DEFAULT_MODELS: "", GROQ_BASE_URL: `http://127.0.0.1:${groq}/v1` };
 let browser;
@@ -67,6 +67,9 @@ export const shot = async (page, name, options = {}) => { if (shots) { mkdirSync
 export async function join(page, link, password) {
   await page.goto(link); await shot(page, "welcome");
   await press(page, "Get started"); await at(page, "/set-up");
+  const leaked = "password123456789";
+  await page.getByLabel("New password").fill(leaked); await page.getByLabel("Same password again").fill(leaked);
+  await press(page, "Continue"); await page.getByText("known leak").waitFor();
   await page.getByLabel("New password").fill(password);
   await page.getByLabel("Same password again").fill(password);
   await press(page, "Continue"); await at(page, "/set-up/authenticator");
@@ -85,6 +88,7 @@ export const ownerLink = async () => (await promisify(execFile)("node", ["script
 /** Runs the checks, then always stops everything it started. `people` can already sign in, see startFakeSupabase. */
 export async function run(seconds, checks, people) {
   const fake = await startFakeSupabase(api, "test-secret", people);
+  env.OWNER_EMAIL = people?.people.find((p) => p.role === "owner").email ?? "owner@example.com";
   const next = spawn("node_modules/.bin/next", ["start", "-p", String(app)], { env, stdio: ["ignore", "pipe", "pipe"] });
   let log = ""; next.stdout.on("data", (d) => (log += d)); next.stderr.on("data", (d) => (log += d));
   browser = await chromium.launch({ channel: "chrome" });

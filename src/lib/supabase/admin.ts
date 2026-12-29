@@ -7,7 +7,7 @@ import { env } from "@/lib/env";
  * DANGER: this connection bypasses every privacy rule in the database.
  * Everything it is allowed to do is listed in this file. Keep the client private,
  * never add a money table here, and call these only after requireOwner(),
- * except the two at the end, which act on the person asking.
+ * except the last four: two act on the person asking, and two count tries before anyone has signed in.
  */
 function client() {
   return createClient(env.supabaseUrl, env.secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -76,4 +76,15 @@ export async function othersHaveAccess() {
 /** Deletes a sign-in. The database deletes everything that belongs to it in the same step. Only ever call it with the signed-in person's own id. */
 export async function deleteAccount(userId: string) {
   check((await client().auth.admin.deleteUser(userId)).error);
+}
+
+/** Only through src/lib/limits.ts, which scrambles who it was. */
+export async function countTry(what: string, keys: string[], most: number[], seconds: number) {
+  const { data, error } = await client().rpc("take_turn", { what, keys, most, seconds });
+  check(error);
+  return Number(data);
+}
+
+export async function uncountTry(what: string, keys: string[]) {
+  check((await client().rpc("give_back", { what, keys })).error);
 }

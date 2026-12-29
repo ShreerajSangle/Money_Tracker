@@ -22,9 +22,9 @@ const signIn = async (email, options) => {
   return page;
 };
 const payment = (more) => ({ name: null, date: null, total: null, currency: "EUR", direction: "out", kind: "spending", category: "unclear", items: [], ...more });
-const pdf = (lines) => {
+const pdf = (lines, pages = 1) => {
   const text = `BT /F1 12 Tf 40 700 Td 16 TL ${lines.map((l) => `(${l}) Tj T*`).join(" ")} ET`;
-  const parts = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>", `<< /Length ${text.length} >>\nstream\n${text}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  const parts = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${"3 0 R ".repeat(pages)}] /Count ${pages} >>`, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>", `<< /Length ${text.length} >>\nstream\n${text}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
   let out = "%PDF-1.4\n"; const offsets = parts.map((p, i) => { const o = out.length; out += `${i + 1} 0 obj\n${p}\nendobj\n`; return o; });
   const xref = out.length;
   return Buffer.from(`${out}xref\n0 6\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
@@ -49,7 +49,7 @@ await run(110, async (db) => {
   const sheet = me.getByRole("dialog"), card = me.locator("section.card", { has: me.getByRole("heading", { name: "To review" }) });
   const row = (name) => card.locator("li", { has: me.getByText(name, { exact: true }) }).first();
   let shade = 0;
-  const photo = async (name) => ({ name, mimeType: "image/png", buffer: Buffer.from(await me.evaluate((n) => { const c = Object.assign(document.createElement("canvas"), { width: 80, height: 120 }), x = c.getContext("2d"); x.fillStyle = `rgb(${n * 9}, 200, 90)`; x.fillRect(0, 0, 80, 120); return c.toDataURL("image/png").split(",")[1]; }, ++shade), "base64") });
+  const photo = async (name) => ({ name, mimeType: "image/png", buffer: Buffer.from(await me.evaluate((n) => { const c = Object.assign(document.createElement("canvas"), { width: 80, height: 120 }), x = c.getContext("2d"); x.fillStyle = `rgb(${(n * 9) % 256}, 200, ${90 + n})`; x.fillRect(0, 0, 80, 120); return c.toDataURL("image/png").split(",")[1]; }, ++shade), "base64") });
   const csv = (name, rows) => ({ name, mimeType: "text/csv", buffer: Buffer.from(["Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance", ...rows].join("\n")) });
   const add = async (files) => {
     await go(me, "spending"); await press(me, "Add photos or a statement");
@@ -242,4 +242,27 @@ await run(110, async (db) => {
   }
   await ana.setViewportSize({ width: 1360, height: 900 }); await ana.getByRole("button", { name: "Use dark colours" }).click(); await ana.getByRole("button", { name: "Use light colours" }).waitFor(); await shot(ana, "review-dark", { fullPage: true });
   step("the review card fits from 320 to 1920 wide");
+
+  // Limits. Each is set to its edge in the database, as if the day had been a busy one.
+  const add1 = async (name) => { await go(me, "spending"); await press(me, "Add photos or a statement"); await sheet.getByLabel("Files", { exact: true }).setInputFiles([await photo(name)]); };
+  const stored = () => one("select count(*)::int from storage.objects"), filesBefore = await stored();
+  await db.query("update private.tries set used = 40 where kind = 'file'");
+  await add1("one-more.png"); await see(me, "That’s 40 files in a day"); assert.equal(await stored(), filesBefore);
+  await db.query("delete from private.tries"); await db.query("update storage.objects set metadata = jsonb_build_object('size', 200 * 1024 * 1024)");
+  if (!filesBefore) await db.query("insert into storage.objects (bucket_id, name, metadata) values ('receipts', $1 || '/large.jpg', jsonb_build_object('size', 200 * 1024 * 1024))", [sam]);
+  await add1("no-room.png"); await see(me, "Your files take up 200 MB"); assert.equal(await stored(), filesBefore || 1);
+  await db.query("delete from storage.objects");
+  step("files stop at 40 in a day and at 200 MB");
+
+  state.photos.push(`ONE SHOP\n${dmy(yesterday)}\nTotal €3.10`); state.read.set("ONE SHOP", { payments: [payment({ name: "ONE SHOP", date: dmy(yesterday), total: "€3.10" })] });
+  await add1("counts.png"); await see(me, "Added."); await idle();
+  assert.ok(await one("select max(used) from private.tries where kind = 'ai'") >= 2, "every request to the AI is counted");
+  await go(me, "spending"); await press(me, "Add photos or a statement");
+  const soFar = state.sent.length; await sheet.getByLabel("Files", { exact: true }).setInputFiles([{ name: "long.pdf", mimeType: "application/pdf", buffer: pdf(["Page of a long PDF", "Total 1.00"], 31) }]); await see(me, "Added."); await idle();
+  await go(me, "spending"); await see(me, "This PDF is over 30 pages."); assert.equal(state.sent.length, soFar, "a long PDF is turned away before anything is sent");
+  await db.query("update private.tries set used = 300 where kind = 'ai'");
+  const sentBy = state.sent.length;
+  await add1("tomorrow.png"); await see(me, "Added."); await go(me, "spending"); await see(me, "The free limit for reading photos is used up for now. It can be tried again from");
+  assert.equal(state.sent.length, sentBy, "nothing is sent past the daily cap"); await shot(me, "cap");
+  step("the AI stops at the daily cap, says so, and keeps the photo for later");
 }, { code, people });

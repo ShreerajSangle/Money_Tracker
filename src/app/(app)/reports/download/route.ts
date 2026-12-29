@@ -2,12 +2,15 @@ import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/access";
 import { toCsv } from "@/lib/money/csv";
 import { allRows, movementColumns, type Movement } from "@/lib/money/load";
+import { refusal } from "@/lib/limits";
 import { hasFreshCode } from "@/lib/session-rules";
 
 /** Everything the signed-in person has recorded. Needs a code entered in the last few minutes. */
 export async function GET() {
   const { db, claims } = await requireMember("/reports");
   if (!hasFreshCode(claims)) redirect("/verify?next=%2Freports");
+  const refused = await refusal("download", claims.sub);
+  if (refused) return new Response(refused, { status: 429, headers: { "cache-control": "private, no-store" } });
   const [rows, categories, savings, settings] = await Promise.all([
     allRows<Movement>((a, b) => db.from("transactions").select(movementColumns).order("occurred_on").order("created_at").order("id").range(a, b)),
     allRows<{ id: string; name: string }>((a, b) => db.from("categories").select("id, name").order("id").range(a, b)),

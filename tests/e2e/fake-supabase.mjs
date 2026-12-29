@@ -1,6 +1,6 @@
 // A stand-in for Supabase, for tests only. Login is imitated here, but data requests
 // run through the real migrations in a local Postgres, so the real privacy rules apply.
-import { createHmac, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { createHash, createHmac, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -35,6 +35,7 @@ export async function startFakeSupabase(port, secretKey, demo) {
     users.set(u.id, u);
     await db.query("insert into auth.users (id, email) values ($1, $2)", [u.id, email]);
     await db.query("insert into members (user_id, display_name, role, status) values ($1, $2, $3, 'active')", [u.id, name, role]);
+    if (role === "owner") await db.query("select set_owner_email($1)", [email]);
   }
 
   const publicUser = (u) => ({ id: u.id, aud: "authenticated", role: "authenticated", email: u.email, app_metadata: {}, user_metadata: {}, created_at: u.created_at,
@@ -113,7 +114,7 @@ export async function startFakeSupabase(port, secretKey, demo) {
         const { prefix, limit, offset } = JSON.parse(raw);
         return { status: 200, body: (await tx.query("select substr(name, length($2) + 2) as name from storage.objects where bucket_id = $1 and starts_with(name, $2 || '/') order by name limit $3 offset $4", [name, prefix, limit, offset])).rows };
       }
-      if (req.method === "POST") { await tx.query("insert into storage.objects (bucket_id, name, content, mime) values ($1, $2, $3, $4)", [bucket, name, raw, req.headers["content-type"]]); return { status: 200, body: { Key: path, Id: randomUUID() } }; }
+      if (req.method === "POST") { await tx.query("insert into storage.objects (bucket_id, name, content, mime, metadata) values ($1, $2, $3, $4, $5)", [bucket, name, raw, req.headers["content-type"], { size: raw.length }]); return { status: 200, body: { Key: path, Id: randomUUID() } }; }
       if (req.method === "DELETE") { return { status: 200, body: (await tx.query("delete from storage.objects where bucket_id = $1 and name = any($2) returning name", [bucket, JSON.parse(raw).prefixes])).rows }; }
       const { rows: [file] } = await tx.query("select content, mime from storage.objects where bucket_id = $1 and name = $2", [bucket, name]);
       return file ? { status: 200, file } : { status: 404, body: { statusCode: "404", error: "not_found", message: "not found" } };
@@ -192,6 +193,8 @@ export async function startFakeSupabase(port, secretKey, demo) {
 
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    // The list of leaked passwords. Here only this one has leaked.
+    if (req.url.startsWith("/range/")) { const h = createHash("sha1").update("password123456789").digest("hex").toUpperCase(); return res.end(req.url.endsWith(h.slice(0, 5)) ? `${h.slice(5)}:12` : `${"0".repeat(35)}:0`); }
     const raw = Buffer.concat(chunks), files = req.url.startsWith("/storage/v1/object/");
     const body = raw.length && !files ? JSON.parse(raw) : undefined, url = new URL(req.url, `http://localhost:${port}`);
     const token = (req.headers.authorization ?? "").replace("Bearer ", "");

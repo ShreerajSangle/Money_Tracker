@@ -4,7 +4,7 @@
 export const SESSION_DAYS = 30;
 export const FRESH_CODE_SECONDS = 5 * 60;
 
-export type Claims = { sub: string; aal?: unknown; amr?: unknown };
+export type Claims = { sub: string; email?: unknown; aal?: unknown; amr?: unknown };
 export type Member = {
   user_id: string;
   display_name: string;
@@ -50,6 +50,11 @@ export function nextStep(claims: Claims | null, member: Member | null): Step {
 export function hasFreshCode(claims: Claims, now = Date.now()) {
   const at = mfaAt(claims);
   return at !== null && now / 1000 - at <= FRESH_CODE_SECONDS;
+}
+
+/** The role and the one address set for this site. private.is_owner in the database checks both again. */
+export function isOwner(claims: Claims | null, member: Member | null, ownerEmail: string | null) {
+  return !!ownerEmail && member?.role === "owner" && typeof claims?.email === "string" && claims.email.toLowerCase() === ownerEmail;
 }
 
 const places = ["/", "/spending", "/budgets", "/bills", "/goals", "/debts", "/accounts", "/reports", "/account", "/account/delete", "/admin", "/start"];

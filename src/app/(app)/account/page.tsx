@@ -26,7 +26,7 @@ import { reviewedBy, scoreOf } from "@/lib/smart/suggest";
 export const metadata = { title: "Account" };
 
 export default async function Page() {
-  const { db, member } = await requireMember("/account");
+  const { db, member, owner } = await requireMember("/account");
   const [look, { data }, settings, balance] = await Promise.all([
     cookies(),
     db.auth.mfa.listFactors(),
@@ -90,7 +90,7 @@ export default async function Page() {
           <div className="flex flex-wrap gap-2">
             <ThemeForm dark={look.get("theme")?.value === "dark"} className="button button-quiet" words="Switch light or dark" />
             <form action={toggleMotion}><button className="button button-quiet">{look.get("motion")?.value === "still" ? "Let the background move" : "Keep the background still"}</button></form>
-            {member.role === "owner" && <Link href="/admin" className="button button-quiet md:hidden">Admin</Link>}
+            {owner && <Link href="/admin" className="button button-quiet md:hidden">Admin</Link>}
           </div>
         </Card>
       </div>

@@ -31,5 +31,9 @@ if (first === "--recover") {
   const { user, properties } = ok(await db.auth.admin.generateLink({ type: "invite", email: first }));
   const added = await db.from("members").insert({ user_id: user.id, display_name: name, role: "owner" });
   if (added.error) { await db.auth.admin.deleteUser(user.id); ok(added); }
+  // Admin opens only for this address, so it has to be known before the link is used.
+  const known = await db.rpc("set_owner_email", { address: first });
+  if (known.error) { await db.auth.admin.deleteUser(user.id); ok(known); }
   show("invite", properties.hashed_token);
+  console.log("Set OWNER_EMAIL to the same address in .env.local and in Vercel. Until then, Admin stays closed.\n");
 }

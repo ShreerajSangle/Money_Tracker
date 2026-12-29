@@ -1,4 +1,4 @@
-import { History, UserPlus, Users } from "lucide-react";
+import { History, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { InviteForm, MemberActions } from "@/components/admin-forms";
 import { Badge, Card } from "@/components/card";
 import { PageHead } from "@/components/page-head";
@@ -11,16 +11,19 @@ const activity: Record<string, string> = {
   signed_in: "signed in", joined: "joined", downloaded: "downloaded their data", signed_out_everywhere: "signed out everywhere",
   invited: "was invited", removed: "was removed", access_reset: "had their access reset",
 };
+const guesses: Record<string, string> = { password: "Password guesses", code: "6-digit code guesses", link: "Invite link guesses" };
 const when = new Intl.DateTimeFormat("en-IE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Dublin" });
 
 export default async function Page() {
   const { db, member: me } = await requireOwner();
-  const [members, log] = await Promise.all([
+  const [members, log, stopped] = await Promise.all([
     db.from("members").select("user_id, display_name, role, status, access_reset_at").order("created_at"),
     db.from("activity_log").select("id, user_id, kind, created_at").order("created_at", { ascending: false }).limit(20),
+    db.rpc("stopped_tries"),
   ]);
-  if (members.error || log.error) throw new Error("Could not load access details");
+  if (members.error || log.error || stopped.error) throw new Error("Could not load access details");
   const people = members.data as Member[];
+  const tries = stopped.data as { kind: string; times: number; last_at: string }[];
   const names = new Map(people.map((p) => [p.user_id, p.display_name]));
   return (
     <>
@@ -37,7 +40,16 @@ export default async function Page() {
           </ul>
         </Card>
         <Card title="Invite someone" icon={UserPlus} tone="umber"><InviteForm /></Card>
-        <Card title="Recent activity" icon={History} className="lg:col-span-3">
+        <Card title="Stopped attempts" icon={ShieldCheck} tone="umber">
+          {tries.length === 0 ? <p className="text-soft">Nobody was stopped from signing in today.</p> : (
+            <ul className="grid gap-3">
+              {tries.map((t) => (
+                <li key={t.kind}><p className="flex justify-between gap-4"><span>{guesses[t.kind] ?? t.kind}</span><b className="tabular-nums">{t.times}</b></p><p className="small text-soft">Last one <time dateTime={t.last_at}>{when.format(new Date(t.last_at))}</time></p></li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card title="Recent activity" icon={History} className="lg:col-span-2">
           <ul className="grid gap-2">
             {log.data.map((entry) => (
               <li key={entry.id} className="flex flex-wrap justify-between gap-x-4">

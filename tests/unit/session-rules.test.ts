@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeExpired, hasFreshCode, mfaAt, nextStep, safeNext, SESSION_DAYS, type Member } from "@/lib/session-rules";
+import { codeExpired, hasFreshCode, isOwner, mfaAt, nextStep, safeNext, SESSION_DAYS, type Member } from "@/lib/session-rules";
 
 const now = Math.floor(Date.now() / 1000);
 const member = (over: Partial<Member> = {}): Member => ({
@@ -52,6 +52,15 @@ it("reads the code time only from a full session", () => {
 it("treats a code as fresh for five minutes", () => {
   expect(hasFreshCode(full(now - 290))).toBe(true);
   expect(hasFreshCode(full(now - 310))).toBe(false);
+});
+
+it("opens admin for one address only, and for nobody when none is set", () => {
+  const person = (role: Member["role"]) => ({ user_id: "a", display_name: "A", role, status: "active", access_reset_at: "" }) as Member, at = (email?: unknown) => ({ sub: "a", email });
+  expect(isOwner(at("Me@Example.com"), person("owner"), "me@example.com")).toBe(true);
+  for (const [claims, member, set] of [
+    [at("other@example.com"), person("owner"), "me@example.com"], [at("me@example.com"), person("member"), "me@example.com"], [at("me@example.com"), person("owner"), null],
+    [at("me@example.com"), person("owner"), ""], [at(), person("owner"), "me@example.com"], [at(["me@example.com"]), person("owner"), "me@example.com"], [null, person("owner"), "me@example.com"], [at("me@example.com"), null, "me@example.com"],
+  ] as const) expect(isOwner(claims, member, set)).toBe(false);
 });
 
 it("never sends anyone to another site", () => {
