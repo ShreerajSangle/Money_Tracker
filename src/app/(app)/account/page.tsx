@@ -1,15 +1,17 @@
 import { Banknote, Coins, KeyRound, Landmark, LogOut, ScanText, SunMoon } from "lucide-react";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
 import { setSmart } from "@/app/actions/drafts";
 import { correctBalance, saveCurrency, saveSettings } from "@/app/actions/money";
 import { signOut, signOutEverywhere } from "@/app/actions/session";
-import { toggleTheme } from "@/app/actions/theme";
+import { toggleMotion } from "@/app/actions/theme";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card } from "@/components/card";
 import { CurrencySelect } from "@/components/currency-select";
 import { AuthenticatorForm } from "@/components/forms";
 import { Amount } from "@/components/money-fields";
+import { ThemeForm } from "@/components/look";
 import { PageHead } from "@/components/page-head";
 import { PaySettings } from "@/components/pay-settings";
 import { requireMember } from "@/lib/access";
@@ -25,7 +27,8 @@ export const metadata = { title: "Account" };
 
 export default async function Page() {
   const { db, member } = await requireMember("/account");
-  const [{ data }, settings, balance] = await Promise.all([
+  const [look, { data }, settings, balance] = await Promise.all([
+    cookies(),
     db.auth.mfa.listFactors(),
     db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, time_zone, currency, typical_pay_cents, cushion_cents, smart_since").maybeSingle(),
     db.from("bank_balance").select("balance_cents").maybeSingle(),
@@ -85,7 +88,8 @@ export default async function Page() {
         </Card>
         <Card title="Appearance" icon={SunMoon}>
           <div className="flex flex-wrap gap-2">
-            <form action={toggleTheme}><button className="button button-quiet">Switch light or dark</button></form>
+            <ThemeForm dark={look.get("theme")?.value === "dark"} className="button button-quiet" words="Switch light or dark" />
+            <form action={toggleMotion}><button className="button button-quiet">{look.get("motion")?.value === "still" ? "Let the background move" : "Keep the background still"}</button></form>
             {member.role === "owner" && <Link href="/admin" className="button button-quiet md:hidden">Admin</Link>}
           </div>
         </Card>

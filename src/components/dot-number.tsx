@@ -22,7 +22,7 @@ const glyphs: Record<string, string[]> = {
   " ": ["00", "00", "00", "00", "00", "00", "00"],
 };
 
-export function DotNumber({ value, className = "h-12" }: { value: string; className?: string }) {
+export function DotNumber({ value, label = value, className = "h-12" }: { value: string; label?: string; className?: string }) {
   let x = 0;
   const dots: { x: number; y: number }[] = [];
   for (const char of value.replace("−", "-")) {
@@ -32,7 +32,7 @@ export function DotNumber({ value, className = "h-12" }: { value: string; classN
     x += rows[0].length + 1;
   }
   return (
-    <svg role="img" aria-label={value} viewBox={`0 0 ${Math.max(1, x - 1)} 7`} className={`w-auto max-w-full ${className}`} fill="currentColor">
+    <svg role="img" aria-label={label} viewBox={`0 0 ${Math.max(1, x - 1)} 7`} className={`w-auto max-w-full ${className}`} fill="currentColor">
       {dots.map((d) => <circle key={`${d.x}-${d.y}`} cx={d.x + 0.5} cy={d.y + 0.5} r={0.42} />)}
     </svg>
   );

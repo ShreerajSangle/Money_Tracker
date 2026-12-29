@@ -67,7 +67,7 @@ await run(170, async (db) => {
   await me.getByRole("button", { name: "Eating out & takeaways: €10 more a month" }).click(); await me.getByRole("button", { name: "Eating out & takeaways: €10 more a month" }).click();
   await settles(async () => Number((await db.query("select limit_cents::int n from categories where name = 'Eating out & takeaways'")).rows[0].n), 34000, "two quick presses");
   await see(me, "€455.50 left this month.");
-  await press(me, "Move money"); await press(me, "Move €10"); await see(me, "with €10 moved in");
+  await press(me, "Move €10"); await see(me, "with €10 moved in");
   await see(me, "€455.50 left this month.");
   step("limits change by €10, and moving money between budgets keeps the total");
 
@@ -98,6 +98,31 @@ await run(170, async (db) => {
   await me.goto(`${site}/debts`); await press(me, "Mark Credit card, €25, as paid"); await see(me, "€275 left to pay off.");
   await press(me, "Undo paying Credit card"); await see(me, "€300 left to pay off.");
   step("goals and debts are held back, funded and undone");
+
+  // The one-press versions ask first, and do every one of them or none.
+  const count = async (kind) => (await db.query("select count(*)::int n from transactions where kind = $1", [kind])).rows[0].n;
+  const goalsBefore = await count("goal"), held = await balance(db);
+  await db.query("insert into goals (user_id, name, icon, color, target_cents, weekly_cents) select user_id, 'Bike', 'gift', 'moss', 20000, 1500 from members");
+  await me.goto(`${site}/goals`); await me.evaluate(() => { window.__ask = true; }); await press(me, "Save it all now");
+  await me.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(); assert.equal(await count("goal"), goalsBefore, "Cancel saves nothing"); await me.evaluate(() => { window.__ask = false; });
+  await press(me, "Save it all now"); await settles(() => balance(db), held - 1500, "only what is still due is saved"); await see(me, "Saved for now");
+  await db.query("insert into debts (user_id, name, borrowed_cents, start_cents, yearly_rate, payment_cents, first_due) select user_id, 'Sofa', 60000, 30000, 0, 5000, $1 from members", [plusDays(9)]);
+  await me.goto(`${site}/debts`); await press(me, "Pay all now, €75"); await settles(() => balance(db), held - 9000, "both debts are paid"); await see(me, "€525 left to pay off.");
+  await me.getByRole("button", { name: "Sofa: €5 more a payment" }).click(); await settles(async () => Number((await db.query("select payment_cents::int n from debts where name = 'Sofa'")).rows[0].n), 5500, "a payment can be changed in place");
+  step("every goal can be saved for and every debt paid in one press, after asking");
+
+  // A goal's photo is stored privately, shown, changed and removed with the goal.
+  const photo = await me.screenshot(), files = async () => (await db.query("select count(*)::int n from storage.objects")).rows[0].n, had = await files();
+  const choose = async () => { await me.goto(`${site}/goals`); await press(me, "Edit Bike"); await me.getByRole("dialog").locator('input[name="picture"]').setInputFiles({ name: "bike.png", mimeType: "image/png", buffer: photo }); await me.waitForFunction(() => [...document.querySelectorAll('input[type="file"]')].every((el) => el.checkValidity())); await press(me, "Save"); await me.getByRole("dialog").waitFor({ state: "detached" }); };
+  await choose(); await settles(files, had + 1, "one photo stored");
+  const seen = await me.locator('main img[src*="/picture"]').first().getAttribute("src"), got = await me.request.get(site + seen);
+  assert.equal(got.status(), 200); assert.equal(got.headers()["content-type"], "image/jpeg"); assert.equal(got.headers()["cache-control"], "private, no-store");
+  const stranger = await visitor(); assert.notEqual((await stranger.request.get(site + seen, { maxRedirects: 0 })).status(), 200, "nobody signed out can open it"); await stranger.context().close();
+  await choose(); await settles(files, had + 1, "the old photo is deleted when a new one comes"); assert.notEqual(await me.locator('main img[src*="/picture"]').first().getAttribute("src"), seen, "the address changes with the photo");
+  await shot(me, "goal-photo", { fullPage: true });
+  await press(me, "Edit Bike"); await press(me, "Delete Bike"); await settles(files, had, "the photo goes with its goal");
+  await db.query("delete from transactions where label in ('Bike', 'Sofa') or (label = 'Credit card' and kind = 'debt')"); await db.query("delete from debts where name = 'Sofa'");
+  step("a goal can have a private photo, and it is deleted with the goal");
 
   // Pretend the account was opened eleven weeks ago, so paydays have gone by.
   await db.query("update transactions set occurred_on = occurred_on - 77 where kind = 'opening'");

@@ -11,14 +11,14 @@ export default function Page() {
       <ul>
         <li>Your name, email address, and a scrambled form of your password.</li>
         <li>The money records you add: payments, pay, budgets, bills, goals, debts and savings.</li>
-        <li>Receipts and statements you choose to add, and what was read from them.</li>
+        <li>Receipts, statements and photos of your goals that you choose to add, and what was read from receipts and statements.</li>
         <li>When you signed in, downloaded your records, or had your access changed.</li>
       </ul>
       <h2>Who can see it</h2>
       <p>Other people who use the site can’t open your records, and neither can the site’s owner from inside the app. The owner does run the database and its backups, so you are trusting them as well as the software.</p>
       <h2>Services it relies on</h2>
       <ul>
-        <li><b>Supabase</b> stores the records, receipts and sign-ins.</li>
+        <li><b>Supabase</b> stores the records, receipts, photos and sign-ins.</li>
         <li><b>Vercel</b> runs the site, and handles technical details of each visit, such as your network address.</li>
         <li><b>Groq</b>, an outside AI service, only if you turn on Smart entry. It gets text from your photos and PDFs, sometimes the photo itself, and the names and amounts of payments the app can’t sort. Account shows the full list before you turn it on.</li>
       </ul>

@@ -50,6 +50,14 @@ describe("reading", () => {
     }
   });
 
+  it("keeps a goal’s picture in the person’s own folder", async () => {
+    await as(db, cleared(ana), `update goals set picture_path = '${ana}/lisbon.jpg'`);
+    await expect(as(db, cleared(ana), `update goals set picture_path = '${ben}/lisbon.jpg'`)).rejects.toThrow(/own_picture/);
+    await as(db, cleared(owner), "update goals set picture_path = null");
+    const { rows } = await as<{ picture_path: string }>(db, cleared(ana), "select picture_path from goals");
+    expect(rows).toEqual([{ picture_path: `${ana}/lisbon.jpg` }]);
+  });
+
   it("shows nothing with a password alone", async () => {
     for (const table of [...moneyTables, ...views]) {
       expect(await count({ sub: ana, aal: "aal1" }, table), table).toBe(0);

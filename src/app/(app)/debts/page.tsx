@@ -1,17 +1,20 @@
 import { Plus, Undo2 } from "lucide-react";
-import { payDebt, saveDebt } from "@/app/actions/money";
+import { payAllDebts, payDebt, saveDebt } from "@/app/actions/money";
 import { ActionForm, Sheet } from "@/components/action-form";
 import { PayMore } from "@/components/bit-more";
-import { Badge, Card, Empty, Fold } from "@/components/card";
-import { Bar, LineChart, Split } from "@/components/charts";
-import { DotNumber } from "@/components/dot-number";
+import { Badge, Card, Empty } from "@/components/card";
+import { Bar, LineChart } from "@/components/charts";
 import { Field } from "@/components/forms";
 import { ItemIcon } from "@/components/icons";
-import { Amount, EditSheet, IconPicker, PayTick, RemoveMovement, Select } from "@/components/money-fields";
+import { LiveNumber } from "@/components/live";
+import { Amount, EditSheet, IconPicker, PayTick, RemoveMovement, Select, Stepper } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
 import { PlanTabs } from "@/components/plan-tabs";
+import { RingList } from "@/components/ring";
+import { ShowMore } from "@/components/show-more";
+import { Water } from "@/components/water";
 import { addDays, addMonths } from "@/lib/money/dates";
-import { amountText, dayLabel, monthYear, percent, shortDay } from "@/lib/money/format";
+import { amountText, dayLabel, monthYear, percent, plural, shortDay } from "@/lib/money/format";
 import { loadMoney, type Money } from "@/lib/money/load";
 import { payOff } from "@/lib/money/plan";
 
@@ -67,7 +70,11 @@ export default async function Page() {
   const months = last ? Math.max(1, (Number(last.end!.slice(0, 4)) - Number(today.slice(0, 4))) * 12 + Number(last.end!.slice(5, 7)) - Number(today.slice(5, 7))) : 0;
   const every = Math.max(1, Math.ceil(months / 60));
   const days = [today, ...Array.from({ length: Math.floor(months / every) }, (_, i) => addMonths(today, (i + 1) * every)).filter((d) => !last || d < last.end!), ...(last ? [last.end!] : [])];
-  const down = days.map((day) => ({ day, cents: ending.reduce((n, d) => { let made = 0; while (made < d.plan!.payments && gone(d, made + 1) <= day && day !== today) made++; return n + d.plan!.balances[made]; }, 0) }));
+  const owedOn = (day: string) => ending.reduce((n, d) => { let made = 0; while (made < d.plan!.payments && gone(d, made + 1) <= day && day !== today) made++; return n + d.plan!.balances[made]; }, 0);
+  const down = days.map((day) => ({ day, cents: owedOn(day) }));
+  // Each payment left on the one that finishes first. A long one shows its first two dozen.
+  const lefts = first?.plan ? Array.from({ length: Math.min(24, first.plan.payments) }, (_, i) => gone(first, i + 1)) : [];
+  const payable = open.filter((d) => d.cents > 0), allCents = payable.reduce((n, d) => n + d.cents, 0);
 
   return (
     <>
@@ -76,11 +83,30 @@ export default async function Page() {
         title={owed ? `${money(owed)} left to pay off.` : "All paid off."} remark={first ? (stuck.length ? `${stuck[0].name} isn’t shrinking.` : `${first.name} goes first.`) : "Well done."}
         facts={[...(last && !stuck.length ? [<>Debt free by <b>{monthYear(last.end!)}</b></>] : []), ...(interest ? [<>About <b>{moneyRound(interest)}</b> of interest to come</>] : [])]} action={add}
       />
-      <div className="screen">
-        <Card title="All debts" badge={<Badge>{percent(paidOff, borrowed)}% paid off</Badge>}>
-          <ul className="divide-y divide-line">
+      <div className="board">
+        <Card title="Paid off so far" tone="midnight" className="min-h-72 lg:col-span-4" badge={<Badge>{percent(paidOff, borrowed)}%</Badge>} foot="The water is what you still owe. It drains as you pay.">
+          <Water level={borrowed ? owed / borrowed : 0} bubbles={false} />
+          <LiveNumber value={moneyRound(paidOff)} className="h-14 self-start" />
+          <p className="mt-3">of {money(borrowed)} borrowed</p>
+          <p className="mb-6 mt-1 text-soft">{owed ? `${money(owed)} to go` : "All of it"}</p>
+        </Card>
+        <Card title="Down to zero" className="lg:col-span-8" badge={last && <Badge good>{monthYear(last.end!)}</Badge>} foot={last ? "A dot marks the day each debt is gone." : undefined}>
+          {last ? (
+            <>
+              <div className="flex flex-wrap items-end gap-x-4 gap-y-2"><LiveNumber value={String(last.plan!.payments)} className="h-10" /><p className="text-soft">{last.plan!.payments === 1 ? "payment" : "payments"} until<br />{last.name} is gone</p></div>
+              <LineChart ahead={down} mark={{ point: down[0], text: `Today ${money(down[0].cents)}` }} say={(p) => { const done = ending.filter((d) => d.end === p.day).map((d) => d.name); return `${p.day === today ? "Today" : `${shortDay(p.day)} ${p.day.slice(0, 4)}`}, ${done.length ? `${done.join(" and ")} gone, ` : ""}${moneyRound(p.cents)} left`; }}
+                stops={ending.map((d) => ({ key: d.id, point: { day: d.end!, cents: owedOn(d.end!) }, node: <span className="block size-4 rounded-full border-2 border-raised" style={{ background: `var(--${d.color})` }} /> }))}
+                label={`What you owe falls from ${money(down[0].cents)} to nothing by ${monthYear(last.end!)}.${ending.length > 1 ? ` ${ending.map((d) => `${d.name} is gone in ${monthYear(d.end!)}`).join(". ")}.` : ""}`} from="Today" to={monthYear(last.end!)} />
+              {stuck.length > 0 && <p className="mt-3 font-medium text-alert">{stuck.map((d) => d.name).join(" and ")} left out: the payment doesn’t cover the interest.</p>}
+            </>
+          ) : <Empty title={owed ? "At this rate it won’t shrink." : "Nothing left to pay."}>{owed && "The payment doesn’t cover the interest. Try a bigger one with the slider below."}</Empty>}
+        </Card>
+        <Card title="All debts" className="lg:col-span-12" badge={payable.length > 1 && <ActionForm action={payAllDebts} hidden={{ agreed: payable.map((d) => `${d.id} ${d.next} ${d.cents}`).join() }} key={allCents} ask={`Record the next payment on ${plural(payable.length, "debt")}, ${money(allCents)} in all? It leaves your main account here.`} yes="Pay all" className="grid gap-1" submit={`Pay all now, ${money(allCents)}`} buttonClass="button button-quiet" />}>
+          {/* One debt leaves room for its payments beside it. */}
+          <div className={all.length === 1 ? "grid grid-cols-1 gap-x-12 lg:grid-cols-2" : ""}>
+          <ul className={`grid grid-cols-1 content-start gap-x-12 ${all.length > 1 ? "lg:grid-cols-2" : ""}`}>
             {all.map((d) => (
-              <li key={d.id} className="py-4 first:pt-0">
+              <li key={d.id} className="border-t border-line py-4">
                 <div className="flex items-center gap-2">
                   <ItemIcon icon={d.icon} color={d.color} />
                   <div className="ml-1 min-w-0 flex-1"><p className="truncate font-medium">{d.name}</p><p className="small text-soft">{d.owedCents ? <>{money(d.owedCents)} left, {money(d.cents)} {d.next < today ? "was due" : "due"} {shortDay(d.next)}{d.end && `, gone ${monthYear(d.end)}`}</> : "Paid off"}</p></div>
@@ -89,46 +115,36 @@ export default async function Page() {
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <div className="min-w-32 flex-1"><Bar value={d.borrowedCents - d.owedCents} of={d.borrowedCents} color={`var(--${d.color})`} label={`${d.name} paid off`} /></div>
+                  {d.owedCents > 0 && <div className="flex items-center"><Stepper table="debts" id={d.id} name={d.name} cents={d.paymentCents} per="payment" least={500} /><span className="small text-soft">each time</span></div>}
                   {d.owedCents > 0 && <Sheet title={`Pay extra on ${d.name}`} label={`Pay extra on ${d.name}`} trigger="Pay extra" className="chip small"><ActionForm action={payDebt} hidden={{ id: d.id }} submit="Record payment"><Amount label="Extra payment" name="amount" placeholder="40" required hint="On top of the planned one, which stays due." /></ActionForm></Sheet>}
                 </div>
               </li>
             ))}
           </ul>
           {history.length > 0 && (
-            <div className="mt-4">
+            <div className={all.length === 1 ? "max-lg:mt-4" : "mt-4"}>
               <h3 className="small border-b border-line pb-1.5 font-medium text-soft">Latest payments</h3>
               <ul className="divide-y divide-line">{history.map((t) => <li key={t.id} className="flex min-h-11 items-center gap-3"><span className="min-w-0 flex-1 truncate">{t.label}, {dayLabel(t.occurred_on, today)}</span><span className="amount font-semibold">{money(-t.delta_cents)}</span>{canUndo(t) && <RemoveMovement id={t.id} label={`Undo paying ${t.label}`}><Undo2 aria-hidden size={18} /></RemoveMovement>}</li>)}</ul>
             </div>
           )}
+          </div>
         </Card>
-        <div className="stack">
-          <Card title="Down to zero" badge={last && <Badge good>{monthYear(last.end!)}</Badge>}>
-            {last ? (
-              <>
-                <div className="flex flex-wrap items-end gap-x-4 gap-y-2"><DotNumber value={String(last.plan!.payments)} className="h-10" /><p className="text-soft">{last.plan!.payments === 1 ? "payment" : "payments"} until<br />{last.name} is gone</p></div>
-                <LineChart ahead={down} mark={{ point: down[0], text: `Today ${money(down[0].cents)}` }} label={`What you owe falls from ${money(down[0].cents)} to nothing by ${monthYear(last.end!)}.`} from="Today" to={monthYear(last.end!)} />
-                {stuck.length > 0 && <p className="mt-3 font-medium text-alert">{stuck.map((d) => d.name).join(" and ")} left out: the payment doesn’t cover the interest.</p>}
-              </>
-            ) : <Empty title={owed ? "At this rate it won’t shrink." : "Nothing left to pay."}>{owed && "The payment doesn’t cover the interest. Try a bigger one with the slider below."}</Empty>}
+        {open.length > 0 && (
+          <Card title="Pay a bit more" className="lg:col-span-4"><PayMore debts={open.map(({ id, name, owedCents, paymentCents, rate, cadence, next }) => ({ id, name, owedCents, paymentCents, rate, cadence, next }))} /></Card>
+        )}
+        {first?.plan && (
+          <Card title="First to finish" className="later lg:col-span-4" badge={<Badge>{plural(first.plan.payments, "payment")}</Badge>} foot={first.plan.payments > lefts.length ? `And ${first.plan.payments - lefts.length} more after these.` : "One block for each payment left."}>
+            <p className="mb-5 text-lg font-medium leading-snug">{first.name} is gone in {monthYear(first.end!)}.</p>
+            <ol className="grid grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] gap-1.5">{lefts.map((day, i) => <li key={day} className={`small rounded-xl px-1 py-2 text-center ${i ? "bg-well" : "bg-solid font-semibold text-on-solid"}`}>{shortDay(day)}</li>)}</ol>
           </Card>
-          {open.length > 0 && (
-            <div className="card card-plain">
-              <Fold title="Pay a bit more" hint="See what it would save you">
-                <div className="flex flex-col pt-4"><PayMore debts={open.map(({ id, name, owedCents, paymentCents, rate, cadence, next }) => ({ id, name, owedCents, paymentCents, rate, cadence, next }))} /></div>
-              </Fold>
-            </div>
-          )}
-          {interest > 0 && (
-            <div className="card card-plain">
-              <Fold title="Interest to come" hint={`About ${moneyRound(interest)}`}>
-                <div className="pt-4">
-                  <Split money={money} label="Estimated interest on each debt" parts={ending.map((d) => ({ name: d.name, cents: d.plan!.interestCents, color: `var(--${d.color})` }))} />
-                  <p className="small mt-3 text-soft">An estimate. Interest isn’t added to what you owe here, so update it from your statement now and then.</p>
-                </div>
-              </Fold>
-            </div>
-          )}
-        </div>
+        )}
+        {open.length > 0 && (
+          <Card title="Interest to come" className="later lg:col-span-4" badge={interest > 0 && <Badge>{percent(interest, owed)}% of what’s owed</Badge>} foot={interest > 0 ? "An estimate. Interest isn’t added to what you owe here, so update it from your statement now and then." : undefined}>
+            {interest > 0 ? <RingList className="my-auto" big={moneyRound(interest)} small="of interest" label={`About ${money(interest)} of interest to come.`} rows={ending.filter((d) => d.plan!.interestCents > 0).map((d) => ({ id: d.id, name: d.name, cents: d.plan!.interestCents, color: `var(--${d.color})`, text: money(d.plan!.interestCents) }))} />
+              : <Empty title={stuck.length ? "It keeps growing." : "None at all."}>{stuck.length ? "A bigger payment would let us work out where it ends." : "Every payment goes straight off what you owe."}</Empty>}
+          </Card>
+        )}
+        {open.length > 0 && <ShowMore>Show what finishes first and interest</ShowMore>}
       </div>
     </>
   );

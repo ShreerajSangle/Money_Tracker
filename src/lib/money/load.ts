@@ -38,7 +38,7 @@ export type Period = "monthly" | "yearly";
 type Settings = { payday_weekday: number; pay_cadence: PaySchedule["cadence"]; pay_anchor: Day; pay_since: Day; typical_pay_cents: number; cushion_cents: number; time_zone: string; currency: Currency; smart_since: string | null };
 type CategoryRow = { id: string; name: string; icon: string; color: string; limit_cents: number; period: Period };
 type BillRow = { id: string; name: string; icon: string; color: string; amount_cents: number; cadence: Cadence; first_due: Day; savings_id: string | null; total_cents: number | null; people: number | null; pays_all: boolean };
-type GoalRow = { id: string; name: string; icon: string; color: string; target_cents: number; already_saved_cents: number; weekly_cents: number };
+type GoalRow = { id: string; name: string; icon: string; color: string; target_cents: number; already_saved_cents: number; weekly_cents: number; picture_path: string | null };
 type DebtRow = { id: string; name: string; icon: string; color: string; borrowed_cents: number; start_cents: number; yearly_rate: number; payment_cents: number; cadence: "weekly" | "monthly"; first_due: Day };
 
 /** What a payment or refund adds to spending, by budget. A deleted budget counts as none. */
@@ -69,7 +69,7 @@ export const loadMoney = cache(async (from: string) => {
     loadBasics(db),
     db.from("bank_balance").select("balance_cents").maybeSingle(),
     allRows<BillRow>((a, b) => db.from("bills").select("id, name, icon, color, amount_cents, cadence, first_due, savings_id, total_cents, people, pays_all").order("created_at").range(a, b)),
-    allRows<GoalRow>((a, b) => db.from("goals").select("id, name, icon, color, target_cents, already_saved_cents, weekly_cents").order("created_at").range(a, b)),
+    allRows<GoalRow>((a, b) => db.from("goals").select("id, name, icon, color, target_cents, already_saved_cents, weekly_cents, picture_path").order("created_at").range(a, b)),
     allRows<DebtRow>((a, b) => db.from("debts").select("id, name, icon, color, borrowed_cents, start_cents, yearly_rate, payment_cents, cadence, first_due").order("created_at").range(a, b)),
     allRows<{ linked_id: string; total_cents: number; last_due: Day | null }>((a, b) => db.from("linked_totals").select("linked_id, total_cents, last_due").order("linked_id").range(a, b)),
     allRows<{ from_category: string; to_category: string; amount_cents: number; period_start: Day }>((a, b) => db.from("budget_moves").select("from_category, to_category, amount_cents, period_start").gte("period_start", monthsFrom).order("id").range(a, b)),
@@ -123,7 +123,9 @@ export const loadMoney = cache(async (from: string) => {
       savedCents: g.already_saved_cents + (linked.get(g.id)?.total_cents ?? 0),
       savedThisWeekCents: recent.filter((t) => t.goal_id === g.id && t.occurred_on >= week).reduce((n, t) => n - t.delta_cents, 0),
     };
-    return { ...goal, icon: g.icon, color: g.color, alreadySavedCents: g.already_saved_cents, stillToFundCents: goalStillToFund(goal, weeksToCover) };
+    return { ...goal, icon: g.icon, color: g.color, alreadySavedCents: g.already_saved_cents, leftCents: Math.max(0, g.target_cents - goal.savedCents), picturePath: g.picture_path,
+      // The name changes with the photo, so a new one is never mistaken for the old.
+      picture: g.picture_path && `/goals/${g.id}/picture?v=${g.picture_path.slice(-12, -4)}`, stillToFundCents: goalStillToFund(goal, weeksToCover) };
   });
 
   // Whole payments, for counting them. For totals, each piece counts in its own budget and a refund takes its amount off.

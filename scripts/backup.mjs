@@ -65,7 +65,7 @@ export async function takeCopy(db) {
   }
   // shortcut: holds every receipt in memory, stream them to the file if they ever pass about 300 MB.
   const receipts = {};
-  for (const path of new Set([...copy.rows.transactions.map((t) => t.receipt_path), ...copy.rows.uploads.map((u) => u.path)])) {
+  for (const path of new Set([...copy.rows.transactions.map((t) => t.receipt_path), ...copy.rows.uploads.map((u) => u.path), ...copy.rows.goals.map((g) => g.picture_path)])) {
     if (!path) continue;
     const file = ok(await db.storage.from("receipts").download(path));
     receipts[path] = { type: file.type, data: Buffer.from(await file.arrayBuffer()).toString("base64") };

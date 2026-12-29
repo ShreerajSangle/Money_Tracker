@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Minus, Pencil, Plus, Trash2 } from "lucide-react";
-import { startTransition, useEffect, useId, useOptimistic, useRef, useState, type ReactNode } from "react";
+import { startTransition, useEffect, useEffectEvent, useId, useOptimistic, useRef, useState, type ReactNode, type RefObject } from "react";
 import { addPay, addSpending, payBill, payDebt, removeItem, removeMovement, saveSavings, setAmount, setCategory, transfer } from "@/app/actions/money";
 import { amountText } from "@/lib/money/format";
 import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
@@ -10,6 +10,7 @@ import { useMoney } from "./currency";
 import { ActionForm, Sheet } from "./action-form";
 import { Field } from "./forms";
 import { iconNames } from "./icon-names";
+import { LiveNumber } from "./live";
 import { icons } from "./icons";
 import { budgetOptions } from "./options";
 import { ReceiptField } from "./receipt-field";
@@ -24,14 +25,20 @@ export function Amount(props: { label: string; name: string; hint?: string; defa
   return <Field inputMode="decimal" autoComplete="off" maxLength={18} {...props} />;
 }
 
+/** Runs when the form around `box` is cleared, which happens after each save. */
+function useCleared(box: RefObject<{ form: HTMLFormElement | null } | null>, then: () => void) {
+  const latest = useEffectEvent(then);
+  useEffect(() => {
+    const form = box.current?.form, again = () => latest();
+    form?.addEventListener("reset", again);
+    return () => form?.removeEventListener("reset", again);
+  }, [box]);
+}
+
 export function Select({ label, options, ...props }: { label: string; options: [string, string][] } & React.ComponentProps<"select">) {
   const id = useId(), box = useRef<HTMLSelectElement>(null), [, showAgain] = useState(0);
   // Clearing a form puts the browser back on the first choice. Drawing again shows the one React holds.
-  useEffect(() => {
-    const form = box.current?.form, again = () => showAgain((n) => n + 1);
-    form?.addEventListener("reset", again);
-    return () => form?.removeEventListener("reset", again);
-  }, []);
+  useCleared(box, () => showAgain((n) => n + 1));
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block font-medium">{label}</label>
@@ -43,7 +50,7 @@ export function Select({ label, options, ...props }: { label: string; options: [
 export function IconPicker({ value }: { value: string }) {
   return (
     <fieldset>
-      <legend className="mb-1.5 font-medium">Picture</legend>
+      <legend className="mb-1.5 font-medium">Icon</legend>
       <div className="flex flex-wrap gap-1">
         {iconNames.map((name) => {
           const Icon = icons[name];
@@ -155,24 +162,30 @@ export function AddAny({ savings, photos, ...add }: AddDetails & { savings: Acco
   );
 }
 
-/** "coffee 4.50", with a budget to file it under. The short one shows the budgets once there is something to file. */
-export function QuickAdd({ choices, today, since, lastPeople, compact = false }: AddDetails & { compact?: boolean }) {
-  const [text, setText] = useState("");
+/** "coffee 4.50", with a budget to file it under. The short one shows the budgets once there is something to file. `filed` holds the budget each name went to last. The one with `live` counts the amount up in dots as it is written. */
+export function QuickAdd({ choices, today, since, lastPeople, compact = false, live = false, filed = {} }: AddDetails & { compact?: boolean; live?: boolean; filed?: Record<string, string> }) {
+  const { money } = useMoney();
+  const [text, setText] = useState(""), [picked, setPicked] = useState<string | null>(null), box = useRef<HTMLFieldSetElement>(null);
+  useCleared(box, () => { setText(""); setPicked(null); });
+  const label = (parseQuickAdd(text)?.label ?? text).trim().toLowerCase();
+  const guess = label.length < 3 ? undefined : filed[label] ?? Object.entries(filed).find(([name]) => name.startsWith(label))?.[1];
+  const chosen = picked ?? guess ?? "";
   return (
-    <ActionForm action={addSpending} submit={<><Plus aria-hidden size={18} />Add spending</>} className={compact ? "quick-add" : "grid gap-3"}>
+    <ActionForm action={addSpending} submit={<><Plus aria-hidden size={18} />{live ? "Add it" : "Add spending"}</>} className={compact ? "quick-add" : live ? "flex flex-1 flex-col gap-4" : "grid gap-3"}>
+      {live && <LiveNumber value={money(parseQuickAdd(text)?.cents ?? 0)} className="h-12 self-start" />}
       <Field label="What did you buy?" name="text" placeholder="Like coffee 4.50" maxLength={140} autoComplete="off" enterKeyHint="done" onChange={(e) => setText(e.target.value)} required />
       {choices.length > 0 && (
-        <fieldset>
-          <legend className="small mb-2 text-soft">Budget. Leave it and we use the one from last time.</legend>
-          <div className="flex flex-wrap gap-1.5">
+        <fieldset ref={box} tabIndex={-1}>
+          <legend className="small float-left mb-2 w-full text-soft">{chosen && !picked ? "Budget, as last time." : "Budget. Leave it and we use the one from last time."}</legend>
+          <div className="clear-both flex flex-wrap gap-1.5">
             {choices.map((c) => {
               const Icon = icons[c.icon as keyof typeof icons] ?? icons.circle;
-              return <label key={c.id} className="chip"><input type="radio" name="category" value={c.id} className="sr-only" /><Icon aria-hidden size={16} />{c.name}</label>;
+              return <label key={c.id} className="chip"><input type="radio" name="category" value={c.id} checked={chosen === c.id} onChange={() => setPicked(c.id)} className="sr-only" /><Icon aria-hidden size={16} />{c.name}</label>;
             })}
           </div>
         </fieldset>
       )}
-      {!compact && (
+      {!compact && !live && (
         <>
           <Field label="Day" name="day" type="date" defaultValue={today} min={since} max={today} required />
           <ShareFields cents={parseQuickAdd(text)?.cents ?? null} lastPeople={lastPeople} />
@@ -199,30 +212,36 @@ export function CategorySelect({ payment, value, label, choices, split = false }
   );
 }
 
-/** Minus and plus on an amount per week, month or year. */
-export function Stepper({ table, id, name, cents, per, step = 500 }: { table: "categories" | "goals"; id: string; name: string; cents: number; per: "week" | "month" | "year"; step?: number }) {
+/** Minus and plus on an amount per week, month, year or payment. The bare one leaves out the amount, for beside a line that already says it. */
+export function Stepper({ table, id, name, cents, per, step = 500, least = 0, bare = false }: { table: "categories" | "goals" | "debts"; id: string; name: string; cents: number; per: "week" | "month" | "year" | "payment"; step?: number; least?: number; bare?: boolean }) {
   const { money } = useMoney();
   const [shown, setShown] = useOptimistic(cents);
   const [failed, setFailed] = useState(false);
   const change = (by: number) => {
-    const next = Math.max(0, shown + by);
+    const next = Math.max(least, shown + by);
     startTransition(async () => { setShown(next); const result = await setAmount(table, id, next); setFailed(!!result.error); });
   };
   return (
     <div className="flex items-center">
-      <button type="button" className="icon-button" aria-label={`${name}: ${money(step)} less a ${per}`} disabled={shown === 0} onClick={() => change(-step)}><Minus aria-hidden size={16} /></button>
-      <span className={`min-w-14 text-center font-semibold ${failed ? "text-alert" : ""}`} aria-live="polite">{failed ? "Not saved" : money(shown)}</span>
+      <button type="button" className="icon-button" aria-label={`${name}: ${money(step)} less a ${per}`} disabled={shown <= least} onClick={() => change(-step)}><Minus aria-hidden size={16} /></button>
+      <span className={bare && !failed ? "sr-only" : `min-w-14 text-center font-semibold ${failed ? "text-alert" : ""}`} aria-live="polite">{failed ? "Not saved" : money(shown)}</span>
       <button type="button" className="icon-button" aria-label={`${name}: ${money(step)} more a ${per}`} onClick={() => change(step)}><Plus aria-hidden size={16} /></button>
     </div>
   );
 }
 
-/** The round tick beside a bill or debt payment. */
-export function PayTick({ kind, id, due, name, cents }: { kind: "bill" | "debt"; id: string; due: string; name: string; cents: number }) {
+/** One press that puts a little more into a budget. */
+export function RaiseLimit({ id, name, cents, step, className = "button" }: { id: string; name: string; cents: number; step: number; className?: string }) {
+  const { money } = useMoney();
+  return <ActionForm action={() => setAmount("categories", id, cents + step)} className="grid gap-1" buttonClass={className} buttonLabel={`Add ${money(step)} to ${name}`} submit={<><Plus aria-hidden size={18} />Add {money(step)}</>} said={`${name} is now ${money(cents + step)}.`} />;
+}
+
+/** The round tick beside a bill or debt payment, or a button with words. */
+export function PayTick({ kind, id, due, name, cents, words }: { kind: "bill" | "debt"; id: string; due: string; name: string; cents: number; words?: string }) {
   const { money } = useMoney();
   return (
-    <ActionForm action={kind === "bill" ? payBill : payDebt} hidden={{ id, due }} className="contents" said={`${name} is paid.`} buttonClass="tick" buttonLabel={`Mark ${name}, ${money(cents)}, as paid`}
-      submit={<span><Check aria-hidden size={16} strokeWidth={3} /></span>} />
+    <ActionForm action={kind === "bill" ? payBill : payDebt} hidden={{ id, due }} className="contents" said={`${name} paid. ${money(cents)} left the bank.`} buttonClass={words ? "button" : "tick"} buttonLabel={words ? `${words}: ${name}, ${money(cents)}` : `Mark ${name}, ${money(cents)}, as paid`}
+      submit={words ? <><Check aria-hidden size={18} />{words}</> : <span><Check aria-hidden size={16} strokeWidth={3} /></span>} />
   );
 }
 

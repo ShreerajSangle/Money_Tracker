@@ -22,7 +22,7 @@ async function addDetails() {
   const { settings } = basics;
   return {
     choices: basics.categories.map(({ id, name, icon, color }) => ({ id, name, icon, color })), savings: basics.savings.map(({ id, name }) => ({ id, name })), lastPeople: (shared.data?.people ?? null) as number | null,
-    today: todayIn(settings.time_zone), since: basics.openedOn, currency: settings.currency, photos: photosFor(settings.smart_since),
+    today: todayIn(settings.time_zone), since: basics.openedOn, currency: settings.currency, zone: settings.time_zone, photos: photosFor(settings.smart_since),
   };
 }
 
@@ -30,7 +30,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   // Pages do their own access checks. This only decides what the menu shows.
   const [{ member }, add, jar] = await Promise.all([getAccess(), addDetails(), cookies()]);
   return (
-    <CurrencyProvider currency={add?.currency ?? "EUR"}>
+    <CurrencyProvider currency={add?.currency ?? "EUR"} zone={add?.zone}>
       <Menu owner={member?.role === "owner"} dark={jar.get("theme")?.value === "dark"} add={add} />
       <div className="px-4 pb-32 pt-4 md:pb-6 md:pl-40 md:pr-6 md:pt-7">
         <div className="mx-auto max-w-[80rem]">

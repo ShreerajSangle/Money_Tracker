@@ -4,8 +4,8 @@ import type { ReactNode } from "react";
 
 type Tone = "plain" | "burgundy" | "midnight" | "umber" | "moss";
 
-export function Card({ title, icon: Icon, tone = "plain", badge, className = "", id, children }: {
-  title: string; icon?: LucideIcon; tone?: Tone; badge?: ReactNode; className?: string; id?: string; children: ReactNode;
+export function Card({ title, icon: Icon, tone = "plain", badge, foot, className = "", id, children }: {
+  title: string; icon?: LucideIcon; tone?: Tone; badge?: ReactNode; foot?: ReactNode; className?: string; id?: string; children: ReactNode;
 }) {
   return (
     <section id={id} className={`card card-${tone} flex flex-col ${className}`}>
@@ -16,6 +16,7 @@ export function Card({ title, icon: Icon, tone = "plain", badge, className = "",
         {badge}
       </header>
       {children}
+      {foot && <p className="card-foot">{foot}</p>}
     </section>
   );
 }

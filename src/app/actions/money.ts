@@ -290,6 +290,8 @@ export const moveBudget: Action = async (_, form) => {
   return saved(error, `${money(input.data.amount)} moved to ${to.name}, for this ${yearly ? "year" : "month"}.`);
 };
 
+const changedSince = { error: "This changed since you opened the page. Check it and try again." };
+
 // Bills ---------------------------------------------------------------------
 
 export const saveBill: Action = async (_, form) => {
@@ -317,7 +319,7 @@ export const payBill: Action = async (_, form) => {
   const { db, bills, today } = await loadMoney("/bills");
   const bill = bills.find((b) => b.id === form.get("id"));
   // The date was sent with the page, so an old tab can't pay next month by mistake.
-  if (!bill || bill.next !== form.get("due")) return { error: "This changed since you opened the page. Check it and try again." };
+  if (!bill || bill.next !== form.get("due")) return changedSince;
   // Paying for everyone: this person's share is the bill, and the rest is owed to them. Both rows are saved, or neither.
   const payment = randomUUID(), lent = bill.cents - bill.shareCents;
   const rows: Record<string, unknown>[] = [{ id: payment, kind: "bill", delta_cents: -bill.shareCents, label: bill.name, bill_id: bill.id, due_on: bill.next, total_cents: bill.totalCents, people: bill.people, occurred_on: today }];
@@ -358,12 +360,31 @@ export const transfer: Action = async (_, form) => {
 // Goals ---------------------------------------------------------------------
 
 export const saveGoal: Action = async (_, form) => {
-  const { db, goals } = await loadMoney("/goals");
+  const { db, member, goals } = await loadMoney("/goals");
   const input = read(z.object({ id: optionalId, name: name(60), target: positive, already: optionalAmount, weekly: optionalAmount, icon }), form);
   if (!input.success) return { error: "Check the name and amounts. They should be numbers, like 900." };
-  const row = { name: input.data.name, target_cents: input.data.target, already_saved_cents: input.data.already, weekly_cents: input.data.weekly, icon: input.data.icon };
+  const old = goals.find((g) => g.id === input.data.id)?.picturePath, picture = await storeReceipt(db, member.user_id, form.get("picture"), true);
+  if (picture.error) return { error: picture.error };
+  const row = {
+    name: input.data.name, target_cents: input.data.target, already_saved_cents: input.data.already, weekly_cents: input.data.weekly, icon: input.data.icon,
+    ...(picture.path ? { picture_path: picture.path } : form.get("remove-picture") ? { picture_path: null } : {}),
+  };
   const { error } = input.data.id ? await db.from("goals").update(row).eq("id", input.data.id) : await db.from("goals").insert({ ...row, color: freshColor(goals) });
+  // Whichever photo nothing points to any more is deleted.
+  if (error) await deleteReceipt(db, picture.path);
+  else if ("picture_path" in row) await deleteReceipt(db, old);
   return saved(error);
+};
+
+/** Saves what every goal still needs this week, or up to payday. All of them, or none. */
+export const saveAllGoals: Action = async (_, form) => {
+  const { db, goals, today, money } = await loadMoney("/goals");
+  const rows = goals.filter((g) => g.stillToFundCents > 0).map((g) => ({ kind: "goal", delta_cents: -g.stillToFundCents, label: g.name, goal_id: g.id, occurred_on: today }));
+  const cents = -rows.reduce((n, r) => n + r.delta_cents, 0);
+  // The amount agreed to was sent along, so nothing else can be moved if a goal changed since.
+  if (!rows.length || form.get("cents") !== String(cents)) return changedSince;
+  const { error } = await db.from("transactions").insert(rows);
+  return saved(error, `${money(cents)} moved to ${rows.length === 1 ? rows[0].label : `${rows.length} goals`}.`);
 };
 
 export const moveToGoal: Action = async (_, form) => {
@@ -403,9 +424,9 @@ export const saveDebt: Action = async (_, form) => {
 export const payDebt: Action = async (_, form) => {
   const { db, debts, today, money } = await loadMoney("/debts");
   const debt = debts.find((d) => d.id === form.get("id"));
-  if (!debt || debt.owedCents === 0) return { error: "This changed since you opened the page. Check it and try again." };
+  if (!debt || debt.owedCents === 0) return changedSince;
   const extra = form.get("amount");
-  if (extra === null && debt.next !== form.get("due")) return { error: "This changed since you opened the page. Check it and try again." };
+  if (extra === null && debt.next !== form.get("due")) return changedSince;
   const cents = extra === null ? debt.cents : parseAmount(String(extra));
   if (!cents) return { error: "Enter an amount, like 40." };
   if (cents > debt.owedCents) return { error: `You only owe ${money(debt.owedCents)} on this.` };
@@ -413,14 +434,24 @@ export const payDebt: Action = async (_, form) => {
   return saved(error, `${money(cents)} paid off ${debt.name}.`);
 };
 
+/** Records the next planned payment on every debt. All of them, or none. */
+export const payAllDebts: Action = async (_, form) => {
+  const { db, debts, today, money } = await loadMoney("/debts");
+  const rows = debts.filter((d) => d.cents > 0).map((d) => ({ kind: "debt", delta_cents: -d.cents, label: d.name, debt_id: d.id, due_on: d.next, occurred_on: today }));
+  const agreed = debts.filter((d) => d.cents > 0).map((d) => `${d.id} ${d.next} ${d.cents}`).join();
+  if (!rows.length || form.get("agreed") !== agreed) return changedSince;
+  const { error } = await db.from("transactions").insert(rows);
+  return saved(error, `${money(-rows.reduce((n, r) => n + r.delta_cents, 0))} paid off ${rows.length === 1 ? rows[0].label : `${rows.length} debts`}.`);
+};
+
 // Shared --------------------------------------------------------------------
 
-const amountColumn = { categories: "limit_cents", goals: "weekly_cents" } as const;
+const amountColumn = { categories: "limit_cents", goals: "weekly_cents", debts: "payment_cents" } as const;
 
-/** Sets a budget's limit, or what goes into a goal each week. Sends the new amount, not a step, so a repeat does no harm. */
+/** Sets a budget's limit, what goes into a goal each week, or each payment on a debt. Sends the new amount, not a step, so a repeat does no harm. */
 export async function setAmount(table: keyof typeof amountColumn, row: string, cents: number): Promise<MoneyState> {
   const { db } = await requireMember("/");
-  const input = z.object({ table: z.enum(["categories", "goals"]), row: id, cents: z.number().int().min(0).max(MAX_CENTS) }).safeParse({ table, row, cents });
+  const input = z.object({ table: z.enum(["categories", "goals", "debts"]), row: id, cents: z.number().int().min(table === "debts" ? 1 : 0).max(MAX_CENTS) }).safeParse({ table, row, cents });
   if (!input.success) return failed;
   const { error } = await db.from(input.data.table).update({ [amountColumn[input.data.table]]: input.data.cents }).eq("id", input.data.row);
   return saved(error);
@@ -439,6 +470,8 @@ export const removeItem: Action = async (_, form) => {
     if (into.error || onward.error) return failed;
     if (into.data.length || onward.data.length) return { error: "This account has salary in it, or transfers with another savings account. Deleting it would change your history, so move the money out and keep it." };
   }
+  const picture = input.data.table === "goals" ? (await db.from("goals").select("picture_path").eq("id", input.data.id).maybeSingle()).data?.picture_path : null;
   const { error } = await db.from(input.data.table).delete().eq("id", input.data.id);
+  if (!error) await deleteReceipt(db, picture);
   return saved(error);
 };

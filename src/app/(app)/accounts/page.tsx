@@ -1,25 +1,19 @@
 import { ArrowLeftRight, Plus, Undo2, Wallet } from "lucide-react";
 import Link from "next/link";
 import { Sheet } from "@/components/action-form";
-import { Badge, Card } from "@/components/card";
-import { Compare, LineChart } from "@/components/charts";
+import { Card, More } from "@/components/card";
+import { LineChart } from "@/components/charts";
 import { DotNumber } from "@/components/dot-number";
 import { AddPay, EditSheet, RemoveMovement, SavingsForm, TransferForm } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
 import { PlanTabs } from "@/components/plan-tabs";
-import { addDays, paydaysBetween, type Day } from "@/lib/money/dates";
-import { dayLabel, monthName, shortDay } from "@/lib/money/format";
+import { bankView } from "@/lib/money/bank";
+import { addDays } from "@/lib/money/dates";
+import { dayLabel, monthName, shortDay, weekdayShort } from "@/lib/money/format";
 import { loadMoney, type Money } from "@/lib/money/load";
-import { forecast, history } from "@/lib/money/plan";
 
 export const metadata = { title: "Accounts" };
 type Savings = Money["savings"][number];
-
-/** Bills, debt payments and typical pay expected before `until`. */
-function changesBefore(m: Money, until: Day) {
-  const paydays = m.pay.cadence === "irregular" ? [] : paydaysBetween(m.nextPayday, until, m.pay).filter((day) => !m.answered.has(day));
-  return [...m.expected(until), ...paydays.map((day) => ({ day, cents: m.settings.typical_pay_cents }))];
-}
 
 /** What is in one savings account, and what was moved in and out of it. */
 function SavingsCard({ account: s, m }: { account: Savings; m: Money }) {
@@ -66,12 +60,8 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
   const { money, moneyRound, safe, today } = m;
   const month = view === "month", fixed = m.pay.cadence !== "irregular", weeklyPay = m.pay.cadence === "weekly";
   const until = addDays(today, month ? 28 : safe.days);
-  const from = [month ? addDays(today, -14) : m.week, m.openedOn].sort().at(-1)!;
-  const past = history(m.balanceCents, from > today ? today : from, today, m.recent.filter((t) => t.kind !== "opening").map((t) => ({ day: t.occurred_on, cents: t.bank_cents })));
-  const ahead = forecast(m.balanceCents, today, until, changesBefore(m, addDays(until, 1)));
-  const lowest = ahead.slice(1).reduce((a, b) => (b.cents < a.cents ? b : a));
+  const { past, ahead, spends, lowest } = bankView(m, month ? addDays(today, -14) : m.week, until), spent = new Map(spends.map((s) => [s.day, s.cents]));
   const savings = m.savings.map(({ id, name }) => ({ id, name })), all = m.accounts.reduce((n, a) => n + a.balanceCents, 0);
-  const inGoals = m.goals.reduce((n, g) => n + g.savedCents, 0), owe = m.debts.reduce((n, d) => n + d.owedCents, 0), owedToMe = m.owed.reduce((n, o) => n + o.owed_cents, 0), own = all + inGoals + owedToMe - owe;
   const addSavings = <Sheet title="Add a savings account" className="button button-quiet" trigger={<><Plus aria-hidden size={18} />Add a savings account</>}><SavingsForm /></Sheet>;
 
   return (
@@ -94,10 +84,10 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
             </nav>
           )}>
             <DotNumber value={moneyRound(m.balanceCents)} className="h-11 self-start" />
-            <LineChart past={past} ahead={ahead} mark={{ point: lowest, text: `Lowest ${money(lowest.cents)}, ${shortDay(lowest.day)}` }}
+            <LineChart past={past} ahead={ahead} spends={spends} say={(p) => `${p.day === today ? "Today" : `${weekdayShort(p.day)} ${shortDay(p.day)}`}, ${moneyRound(p.cents)}${spent.get(p.day) ? `, ${money(spent.get(p.day)!)} spent` : ""}`} mark={{ point: lowest, text: `Lowest ${money(lowest.cents)}, ${shortDay(lowest.day)}` }}
               label={`Your main account holds ${money(m.balanceCents)} today. The lowest point ahead is ${money(lowest.cents)} on ${shortDay(lowest.day)}.`}
               from={dayLabel(past[0].day, today)} to={shortDay(until)} />
-            <p className="small mt-3 text-soft">Dotted is what’s ahead: bills, debt payments and your typical pay. Everyday spending isn’t included.</p>
+            <p className="small mt-3 text-soft">Dotted is what’s ahead: bills, debt payments and your typical pay. Everyday spending isn’t included there. The bars are what you spent each day.</p>
           </Card>
           {m.savings.map((s) => <SavingsCard key={s.id} account={s} m={m} />)}
         </div>
@@ -112,11 +102,8 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
             <div className="mt-5 grid gap-1.5 justify-items-start">
               {addSavings}
               {!m.savings.length && <p className="small text-soft">Keep bill money somewhere else? Record what you move, and see what’s left.</p>}
+              <More href="/reports#own">What you own and owe</More>
             </div>
-          </Card>
-          <Card title="Own and owe" badge={<Badge>Today</Badge>}>
-            <p className="mb-5 text-lg font-medium leading-snug">{money(own)}{owe ? ", less your debts." : ", and nothing owed."}</p>
-            <Compare color="var(--done)" rows={[{ name: "In accounts", text: money(all), value: Math.max(0, all) }, ...(inGoals ? [{ name: "In your goals", text: money(inGoals), value: inGoals }] : []), ...(owedToMe ? [{ name: "Owed to you", text: money(owedToMe), value: owedToMe }] : []), ...(owe ? [{ name: "Debts", text: money(-owe), value: owe }] : [])]} />
           </Card>
         </div>
       </div>

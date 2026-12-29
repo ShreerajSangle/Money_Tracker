@@ -2,13 +2,19 @@ import { Download, Plus, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { editPay } from "@/app/actions/money";
 import { ActionForm, Sheet } from "@/components/action-form";
-import { Badge, Card, Empty, Fold } from "@/components/card";
-import { Bars, Split } from "@/components/charts";
+import { Badge, Card, Empty, Fold, More } from "@/components/card";
+import { Bars, Compare } from "@/components/charts";
 import { DotNumber } from "@/components/dot-number";
 import { Field } from "@/components/forms";
+import { InOut } from "@/components/in-out";
+import { LiveNumber } from "@/components/live";
 import { AccountSelect, AddPay, Amount, EditSheet, RemoveMovement } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
+import { RingList } from "@/components/ring";
+import { ShowMore } from "@/components/show-more";
+import { Quarters, Water } from "@/components/water";
 import { addDays, addMonths, monthStart } from "@/lib/money/dates";
+import { keptWord } from "@/lib/money/figures";
 import { amountText, dayLabel, monthName, monthYear, percent, plural, shortDay, weekdayName, type MoneyText } from "@/lib/money/format";
 import { byWeekday, nextToUsual, places, SMALL_CENTS, smallOnes, weekSentence, WEEKS_NEEDED } from "@/lib/money/habits";
 import { linesOf, spansFor, whatChanged, type Line } from "@/lib/money/insights";
@@ -54,10 +60,12 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
   const kept = main.inCents ? Math.max(0, percent(main.keptCents, main.inCents)) : null;
   const best = full.length > 1 && full.every((x) => x.keptCents <= main.keptCents) && !going;
   const lately = months.slice(0, 6).reverse();
-  const most = Math.max(1, ...lately.flatMap((x) => [x.inCents, x.billCents + x.spentCents]));
   const byCategory = m.budgets.map((b) => ({ name: b.name, cents: -rows.filter((r) => r.month === main.month && r.kind === "spending" && r.category_id === b.id).reduce((n, r) => n + r.total_cents, 0), color: `var(--${b.color})` }));
   const unfiled = main.spentCents - byCategory.reduce((n, c) => n + c.cents, 0);
   const went = [{ name: "Bills", cents: main.billCents, color: "var(--ink)" }, ...byCategory, { name: "No budget", cents: unfiled, color: "var(--ink-soft)" }].filter((p) => p.cents > 0).sort((a, b) => b.cents - a.cents);
+  // What came in, and what became of it. The rest of the ring is what was kept.
+  const parts = [...went, ...(main.keptCents > 0 && main.inCents > 0 ? [{ name: "Kept", cents: main.keptCents, color: "var(--coin)" }] : [])];
+  const all = m.accounts.reduce((n, a) => n + a.balanceCents, 0), inGoals = m.goals.reduce((n, g) => n + g.savedCents, 0), owe = m.debts.reduce((n, d) => n + d.owedCents, 0);
 
   const groupName = (id: string | null) => (id === "bills" ? "Bills" : m.budgets.find((b) => b.id === id)?.name ?? "Spending with no budget");
   const nameOf = (id: string | null) => m.budgets.find((b) => b.id === id)?.name.toLowerCase() ?? "things with no budget";
@@ -67,7 +75,7 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
   const dayName = (n: number) => weekdayName(addDays("2026-01-05", n - 1)); // a Monday
   const month4 = m.payments.filter((s) => s.day > addDays(m.today, -28));
   const often = places(month4).slice(0, 6), small = smallOnes(month4);
-  const owedToMe = m.owed.reduce((n, o) => n + o.owed_cents, 0);
+  const owedToMe = m.owed.reduce((n, o) => n + o.owed_cents, 0), own = all + inGoals + owedToMe - owe, share = main.inCents ? percent(main.keptCents, main.inCents) : 0;
 
   return (
     <>
@@ -145,8 +153,19 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
             </Fold>
           )}
         </Card>
-        <div className="screen">
-          <Card title="What changed" id="changed">
+        <div className="board">
+          <Card title="In and out" className="lg:col-span-8" foot="Pale is money in. Bright is bills and spending. Press a month to open it.">
+            {lately.some((x) => x.inCents || x.billCents || x.spentCents)
+              ? <InOut months={lately.map((x) => ({ month: x.month, name: name(x), inCents: x.inCents, outCents: x.billCents + x.spentCents, href: `/reports?month=${x.month}`, on: x === main }))} />
+              : <Empty title="Nothing in or out yet.">Your pay, bills and spending show up here by month.</Empty>}
+          </Card>
+          <Card title="Share you kept" tone="midnight" className="min-h-72 lg:col-span-4" badge={main.inCents > 0 && <Badge good={share >= 10}>{keptWord(share)}</Badge>}>
+            <Water level={Math.max(0, share) / 100} /><Quarters />
+            <LiveNumber value={main.inCents ? `${Math.max(0, share)}%` : "0%"} className="h-14 self-start" />
+            <p className="mt-3">of what came in, {name(main)}</p>
+            <p className="mt-1 max-w-[70%] text-soft">{!main.inCents ? "No pay recorded" : main.keptCents >= 0 ? `${money(main.keptCents)} kept of ${money(main.inCents)}` : `${money(-main.keptCents)} more went out`}{going ? ", so far" : ""}</p>
+          </Card>
+          <Card title="What changed" className="lg:col-span-7" id="changed">
             {comparable ? (
               <>
                 <p className="small mt-1 text-soft">{shortDay(span.now.from)} to {shortDay(span.now.to)}, next to {shortDay(span.before.from)} to {shortDay(span.before.to)}.</p>
@@ -164,44 +183,29 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
               </>
             ) : <p className="mt-2 max-w-[60ch]">{m.openedOn > span.before.from ? `Your records start on ${shortDay(m.openedOn)}, so there’s no full month before this one to compare with yet.` : `Nothing was spent in ${monthName(span.before.from)} by then, so there’s nothing to compare with.`}</p>}
           </Card>
-          <Card title="Where it went">
-            {went.length ? <Split money={money} parts={went} label={`Where ${name(main)}'s money went. ${went[0].name} was the largest.`} /> : <Empty title="Nothing spent." />}
+          <Card title="The month" className="later lg:col-span-5" foot={main.inCents ? `${money(main.inCents)} came in. Each part is where some of it went.` : undefined}>
+            {parts.length ? <RingList className="my-auto" whole={main.inCents} big={moneyRound(main.billCents + main.spentCents)} small="bills and spending" label={`Where ${name(main)}’s money went. ${parts.map((p) => `${p.name} ${money(p.cents)}`).join(", ")}.`} rows={parts.map((p) => ({ ...p, id: p.name, text: money(p.cents) }))} /> : <Empty title="Nothing spent.">Bills, budgets and what you kept show up here.</Empty>}
           </Card>
-        </div>
-
-        <Card title="Month by month">
-          <div className="grid grid-cols-1 items-start gap-x-10 gap-y-8 xl:grid-cols-2">
-            <div>
-          {lately.some((x) => x.inCents || x.billCents || x.spentCents) ? <>
-          <div role="img" aria-label={lately.map((x) => `${name(x)}: ${money(x.inCents)} in, ${money(x.billCents + x.spentCents)} out`).join(". ")} className="mt-auto flex h-52 items-end justify-around gap-3 sm:gap-6">
-            {lately.map((x) => (
-              <div key={x.month} className="flex h-full max-w-52 flex-1 flex-col justify-end gap-2 text-center" title={`${name(x)}: ${money(x.inCents)} in, ${money(x.billCents + x.spentCents)} out`}>
-                <div className="flex h-full items-end gap-1">
-                  {[x.inCents, x.billCents + x.spentCents].map((cents, i) => <div key={i} className="flex-1 rounded-md" style={{ height: `${Math.max(1.5, (cents / most) * 100)}%`, background: i ? "var(--ink)" : "color-mix(in oklab, var(--ink) 38%, transparent)" }} />)}
-                </div>
-                <span className={`small ${x === main ? "font-semibold" : "text-soft"}`}>{name(x).slice(0, 3)}</span>
-              </div>
-            ))}
-          </div>
-          <p className="small mt-3 text-soft">Pale is money in. Bright is bills and spending.</p>
-              </> : <Empty title="Nothing in or out yet.">Your pay, bills and spending show up here by month.</Empty>}
-            </div>
-            <div>
-          <table className="w-full">
+          <Card title="Month by month" className="later lg:col-span-8" foot="Transfers to savings or goals, debt payments and balance corrections aren’t counted.">
+            <table className="months w-full">
               <thead><tr className="small text-left text-soft"><th className="pb-2 font-medium">Month</th>{["In", "Bills", "Spending", "Kept"].map((h, i) => <th key={h} className={`pb-2 pl-3 text-right font-medium ${phoneHides(i)}`}>{h}</th>)}</tr></thead>
               <tbody>
                 {months.slice(0, 12).map((x) => (
-                  <tr key={x.month} className={`border-t border-line ${x === main ? "font-semibold" : ""}`}>
-                    <td className="py-1"><Link href={`/reports?month=${x.month}`} scroll={false} aria-current={x === main ? "true" : undefined} className="inline-flex min-h-10 items-center underline decoration-line underline-offset-4 hover:decoration-current">{monthYear(x.month)}</Link></td>
-                    {[x.inCents, x.billCents, x.spentCents, x.keptCents].map((c, i) => <td key={i} className={`pl-3 text-right ${phoneHides(i)} ${i === 3 && c < 0 ? "text-alert" : ""}`}>{money(c)}</td>)}
+                  <tr key={x.month} data-on={x === main || undefined}>
+                    <td><Link href={`/reports?month=${x.month}`} scroll={false} aria-current={x === main ? "true" : undefined} className="inline-flex min-h-11 items-center font-medium after:absolute after:inset-0">{monthYear(x.month)}</Link></td>
+                    {[x.inCents, x.billCents, x.spentCents, x.keptCents].map((c, i) => <td key={i} className={`pl-3 text-right ${phoneHides(i)} ${i === 3 ? `font-semibold ${c < 0 && x !== main ? "text-alert" : ""}` : ""}`}>{money(c)}</td>)}
                   </tr>
                 ))}
               </tbody>
             </table>
-              <p className="small mt-3 text-soft">Transfers to savings or goals, debt payments and balance corrections aren’t counted.</p>
-            </div>
-          </div>
-        </Card>
+          </Card>
+          <Card title="Own and owe" id="own" className="lg:col-span-4" badge={<Badge>Today</Badge>}>
+            <p className="mb-5 text-lg font-medium leading-snug">{money(own)}{owe ? ", less your debts." : ", and nothing owed."}</p>
+            <Compare color="var(--field-edge)" rows={[{ name: "In accounts", text: money(all), value: Math.max(0, all) }, ...(inGoals ? [{ name: "In your goals", text: money(inGoals), value: inGoals }] : []), ...(owedToMe ? [{ name: "Owed to you", text: money(owedToMe), value: owedToMe }] : []), ...(owe ? [{ name: "Debts", text: money(-owe), value: owe }] : [])]} />
+            <div className="mt-auto pt-2"><More href="/accounts">All accounts</More></div>
+          </Card>
+          <ShowMore>Show where it went and every month</ShowMore>
+        </div>
 
         <div className="card card-plain">
           <Fold title="More about your habits" hint="Your usual week, the days that cost most, and the places you go back to">

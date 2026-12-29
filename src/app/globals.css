@@ -101,8 +101,8 @@ body {
   color: var(--ink);
   background-color: var(--page);
 }
-/* A still backdrop. Large moving backgrounds are uncomfortable and slow on phones. */
-body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: radial-gradient(70% 80% at 0% 0%, var(--glow), transparent 72%), radial-gradient(60% 65% at 100% 100%, var(--glow-far), transparent 70%); }
+/* Wider than the window, so it can drift without showing an edge. */
+body::before { content: ""; position: fixed; inset: -12%; z-index: -1; background: radial-gradient(70% 80% at 0% 0%, var(--glow), transparent 72%), radial-gradient(60% 65% at 100% 100%, var(--glow-far), transparent 70%); }
 
 /* In a layer, so one-off utility classes can still override these. */
 @layer components {
@@ -173,10 +173,55 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
 .confirm { width: min(26rem, calc(100% - 2rem)); height: fit-content; }
 @media (max-width: 47.99rem) { .sheet { margin: auto auto 0; width: 100%; max-width: 100%; border-end-start-radius: 0; border-end-end-radius: 0; padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)); } }
 
+/* What a card has to add, under everything else in it. */
+.card-foot { display: flex; align-items: baseline; gap: 0.5rem; margin-top: auto; padding-top: 1rem; font-size: 0.8125rem; line-height: 1.45; color: var(--ink-soft); }
+.card-foot::before { content: ""; width: 0.375rem; height: 0.375rem; flex-shrink: 0; translate: 0 -0.1rem; border-radius: 999px; background: currentColor; }
+.card-switch { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 1rem; }
+@media (min-width: 30rem) { .card-switch { position: absolute; top: 1.125rem; right: 1.25rem; margin: 0; } }
+
+/* A drawing, and the label that follows the mouse, a finger or the arrow keys over it. */
+.plot { position: relative; flex: 1 0 10rem; }
+.pill { position: absolute; z-index: 1; border-radius: 999px; padding: 0.25rem 0.75rem; background: var(--solid); color: var(--on-solid); font-size: 0.8125rem; line-height: 1.45; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.scrub { position: absolute; inset: -0.5rem 0; cursor: crosshair; touch-action: pan-y; border-radius: 0.75rem; }
+.plot > .scrub { inset: 0; }
+.plot:has(.scrub[data-on]) .plot-mark { visibility: hidden; }
+
+/* A ring and its list. */
+.ring-list { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 1.25rem 2rem; }
+.ring-box { container-type: inline-size; }
+@container (min-width: 27rem) { .ring-list { grid-template-columns: auto minmax(0, 1fr); } }
+.ring-row { position: relative; display: flex; align-items: center; gap: 0.25rem; transition: opacity var(--settle); }
+.ring-row[data-dim] { opacity: 0.55; }
+.ring-row .row-link { margin-inline: -0.625rem 0; padding-inline: 0.625rem; }
+.row-link[aria-current="true"] { background: var(--well); }
+.ring-side { display: flex; flex-shrink: 0; }
+.arc { transition: stroke-dasharray 500ms var(--ease-out), stroke-dashoffset 500ms var(--ease-out), opacity var(--settle); }
+@container (max-width: 35.99rem) { .ring-side { display: none; } }
+@media (hover: hover) { .ring-side { opacity: 0.35; transition: opacity var(--settle); } .ring-row:is(:hover, :focus-within) .ring-side { opacity: 1; } }
+
+/* Pressing anywhere on a month opens it. The open one is dark. */
+.months tbody tr { position: relative; border-top: 1px solid var(--line); transition: background-color var(--quick); }
+.months tbody :is(td:first-child) { padding-left: 0.75rem; border-radius: 0.875rem 0 0 0.875rem; }
+.months tbody :is(td:last-child) { padding-right: 0.75rem; border-radius: 0 0.875rem 0.875rem 0; }
+.months th:first-child { padding-left: 0.75rem; } .months th:last-child { padding-right: 0.75rem; }
+.months tbody tr[data-on] td { background: var(--solid); color: var(--on-solid); }
+@media (hover: hover) { .months tbody tr:not([data-on]):hover td { background: var(--well); } }
+
+/* The few things worth knowing right now, one at a time. */
+.facts { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-width: 0; border-radius: 1.25rem; padding: 0.5rem 0.75rem; background: var(--card); box-shadow: inset 0 0 0 1px var(--glass-edge); }
+.fact { display: flex; min-width: 0; align-items: center; gap: 0.75rem; }
+.pip { display: grid; place-items: center; width: 1.5rem; height: 2.75rem; cursor: pointer; border-radius: 0.5rem; }
+.pip > span { width: 0.5rem; height: 0.5rem; border-radius: 999px; background: var(--field-edge); transition: transform var(--settle) var(--ease-out), background-color var(--quick); }
+.pip[aria-pressed="true"] > span { background: var(--ink); transform: scale(1.4); }
+@media (hover: hover) { .pip:hover > span { background: var(--ink); } }
+
 /* A whole line that opens something: the payments behind a figure, or the place it belongs to. */
 .row-link { display: block; margin-inline: -0.75rem; padding: 0.625rem 0.75rem; border-radius: 1rem; touch-action: manipulation; transition: background-color var(--quick), transform var(--settle) var(--ease-out); }
 .row-link:active { background: var(--well); transform: scale(0.99); }
 @media (hover: hover) { .row-link:hover { background: var(--well); } }
+.tile { display: grid; gap: 0.125rem; border-radius: 1rem; padding: 0.625rem 0.75rem; background: var(--well); touch-action: manipulation; transition: transform var(--settle) var(--ease-out), background-color var(--quick); }
+.tile:active { transform: scale(0.98); }
+@media (hover: hover) { .tile:hover { background: color-mix(in oklab, var(--ink) 20%, transparent); } }
 .more { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.25rem; align-self: flex-start; font-weight: 600; }
 .more svg { transition: transform var(--settle) var(--ease-out); }
 .more:active { opacity: 0.7; }
@@ -198,11 +243,18 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
 @media (min-width: 64rem) { .screen { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
 
+/* Overview and the other pages of cards: twelve columns, and each card says how many it takes. */
+.board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.board > * { min-width: 0; }
+@media (min-width: 64rem) { .board { grid-template-columns: repeat(12, minmax(0, 1fr)); } }
+
 /* One line to write in. The budgets appear once something is written. */
 .quick-add { display: grid; gap: 0.75rem; }
 @media (min-width: 40rem) { .quick-add { grid-template-columns: minmax(0, 1fr) auto; align-items: end; } .quick-add > :is(p, fieldset) { order: 1; grid-column: 1 / -1; } }
-.quick-add > fieldset { display: none; }
-.quick-add:has(input[name="text"]:not(:placeholder-shown)) > fieldset { display: block; }
+.quick-add { position: relative; }
+/* They open over the page, so nothing below moves. */
+.quick-add > fieldset { display: none; position: absolute; z-index: 10; top: calc(100% + 0.5rem); left: 0; right: 0; border-radius: 1.25rem; padding: 1rem; background: var(--raised); box-shadow: inset 0 0 0 1px var(--glass-edge), var(--lift); }
+.quick-add:focus-within:has(input[name="text"]:not(:placeholder-shown)) > fieldset { display: block; }
 
 /* Above the phone's bar, and clear of the side menu. It never catches a tap meant for the page. */
 .toasts { position: fixed; z-index: 30; left: 1rem; right: 1rem; bottom: calc(6.5rem + env(safe-area-inset-bottom)); display: grid; justify-items: center; pointer-events: none; }
@@ -227,6 +279,9 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
 .solid-line { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 }
 
+/* A phone shows the main cards. The box under them brings in the rest, without scripts. Outside the layer, so it wins over a card's own layout. */
+@media (max-width: 47.99rem) { .board:has(.show-all:not(:checked)) > .later { display: none; } }
+
 /* The water sways, then settles within five seconds, so nothing moves without end. */
 @media (prefers-reduced-motion: no-preference) {
   .water { transition: transform 700ms var(--ease-out); }
@@ -234,10 +289,33 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
   .coin { animation: bob 1.6s ease-in-out 3; }
   .sheet[open] { animation: arrive var(--settle) var(--ease-out); }
   .toast { animation: arrive var(--settle) var(--ease-out); }
+  .fact, .swap { animation: appear 320ms var(--ease-out); }
+  .floated { animation: floated 900ms var(--ease-out) both; }
+  /* These go on for as long as the page is open. Account has a switch that stops them. */
+  :root:not([data-motion="still"]) {
+    .bubble { animation: rise 9s linear infinite; }
+    .coin-turn { animation: turn 14s ease-in-out infinite; }
+  }
+  @media (min-width: 48rem) { :root:not([data-motion="still"]) body::before { animation: wander 70s ease-in-out infinite alternate; } }
 }
+.bubble { opacity: 0; }
+.floated { position: absolute; opacity: 0; pointer-events: none; }
 @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-28%); } }
 @keyframes bob { 50% { transform: translateY(-5px) rotate(8deg); } }
+@keyframes rise { 0% { transform: translateY(24rem); opacity: 0; } 12% { opacity: 0.16; } 80% { opacity: 0.1; } 100% { transform: translateY(0); opacity: 0; } }
+@keyframes turn { 0%, 72%, 100% { transform: rotateY(0); } 86% { transform: rotateY(180deg); } }
+@keyframes wander { from { transform: translate3d(-4%, -3%, 0); } to { transform: translate3d(5%, 4%, 0) scale(1.05); } }
+@keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+@keyframes floated { 0% { opacity: 0; transform: translateY(0); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-2.25rem); } }
 @keyframes arrive { from { opacity: 0; transform: translateY(16px); } }
+
+/* Moving between pages: the old one fades, the new one settles in. The browser's own cross-fade of everything else is off. */
+::view-transition-old(.page) { animation: 110ms ease-out both leave; }
+::view-transition-new(.page) { animation: 260ms var(--ease-out) 60ms both appear; }
+@keyframes leave { to { opacity: 0; } }
+/* Changing the colours: the new ones open in a circle over the old. */
+[data-reveal]::view-transition-old(root) { animation: none; }
+[data-reveal]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 /* On a wide enough screen the three questions stack as you scroll: each stays while the next slides over it. No script, and without support they simply follow one another. */
 @media (min-width: 64rem) and (min-height: 40rem) {
@@ -252,6 +330,8 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
 @keyframes settle { to { transform: scale(0.95); } }
 
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .arc, .ring-row, .ring-side, .pip > span { transition: none; }
   .button, .chip, .row-link, .more svg, .fold-mark { transition: none; }
   .button:is(:hover, :active), .chip:active, .row-link:active, .more:hover svg { transform: none; }
   .button:active, .chip:active { opacity: 0.75; }

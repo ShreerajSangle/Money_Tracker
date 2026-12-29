@@ -2,14 +2,16 @@ import { FileUp, Paperclip, Plus, Search, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { editRefund, editSpending, recordRepayment, removeMovement, removeReceipt } from "@/app/actions/money";
 import { ActionForm, Sheet } from "@/components/action-form";
-import { Badge, Card, Empty, Fold } from "@/components/card";
-import { Bars, Compare, Split } from "@/components/charts";
+import { Badge, Card, Empty } from "@/components/card";
+import { Bars, Blocks } from "@/components/charts";
 import { Field } from "@/components/forms";
 import { ItemIcon } from "@/components/icons";
 import { Amount, CategorySelect, EditSheet, QuickAdd, RemoveMovement, Select, SharedAmount } from "@/components/money-fields";
 import { budgetOptions } from "@/components/options";
+import { filedUnder } from "@/components/movement";
 import { PageHead } from "@/components/page-head";
 import { ReceiptField } from "@/components/receipt-field";
+import { RingList } from "@/components/ring";
 import { AddFiles } from "@/components/add-files";
 import { BudgetSuggestion, PaymentWarnings, ReviewCard } from "@/components/review";
 import { addDays, addMonths, daysBetween } from "@/lib/money/dates";
@@ -60,7 +62,7 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
   const days = Array.from({ length: shown }, (_, i) => addDays(today, i - shown + 1)).filter((d) => d >= m.openedOn).map((day) => ({ day, cents: m.spends.filter((s) => s.day === day).reduce((n, s) => n + s.cents, 0) }));
   const biggest = days.reduce((a, b) => (b.cents > a.cents ? b : a));
   const unfiled = during.filter((s) => !s.categoryId).reduce((n, s) => n + s.cents, 0);
-  const goes = [...budgets.map((b) => ({ name: b.name, cents: during.filter((s) => s.categoryId === b.id).reduce((n, s) => n + s.cents, 0), color: `var(--${b.color})`, id: b.id })), { name: "No budget", cents: unfiled, color: "var(--ink-soft)", id: "none" }].map((g) => ({ ...g, href: `/spending?${monthly ? "view=month&" : ""}budget=${g.id}` })).filter((g) => g.cents > 0).sort((a, b) => b.cents - a.cents);
+  const goes = [...budgets.map((b) => ({ name: b.name, cents: during.filter((s) => s.categoryId === b.id).reduce((n, s) => n + s.cents, 0), color: `var(--${b.color})`, id: b.id })), { name: "No budget", cents: unfiled, color: "var(--ink-soft)", id: "none" }].filter((g) => g.cents > 0).sort((a, b) => b.cents - a.cents);
   // A week is compared with a usual week. A month is compared with the same days of last month.
   const lastMonth = addMonths(m.month, -1), sameDay = [addDays(lastMonth, daysBetween(m.month, today)), addDays(m.month, -1)].sort()[0];
   const usual = !monthly ? nextToUsual(m.spends, m.weeks, today, m.weekday)
@@ -73,7 +75,9 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
   const totals = !q && !filtered && !look;
   const dayTotal = (day: string) => m.spends.filter((s) => s.day === day).reduce((n, s) => n + s.cents, 0);
   const inView = filtered ? during.filter((s) => (budget ? s.categoryId === budget.id : !s.categoryId)).reduce((n, s) => n + s.cents, 0) : 0;
-  const add = <Sheet title="Add spending" trigger={<><Plus aria-hidden size={18} />Add a payment</>}><QuickAdd choices={choices} today={today} since={m.openedOn} lastPeople={m.lastPeople} /></Sheet>;
+  const quiet = days.filter((d) => d.cents === 0).length, everywhere = monthly ? "/spending?view=month" : "/spending", here = budget?.id ?? (unfiledOnly ? "none" : null);
+  const found = payments.reduce((n, t) => n - (t.kind === "income" ? 0 : t.delta_cents), 0);
+  const add = <Sheet title="Add spending" className="button button-quiet" trigger={<><Plus aria-hidden size={18} />Add a payment</>}><QuickAdd choices={choices} today={today} since={m.openedOn} lastPeople={m.lastPeople} /></Sheet>;
 
   return (
     <>
@@ -93,10 +97,25 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
         <Link href="/spending" scroll={false} className="chip" aria-current={!monthly}>This week</Link>
         <Link href="/spending?view=month" scroll={false} className="chip" aria-current={monthly}>This month</Link>
       </nav>
+      <div className="board mb-5">
+        <Card title="Add spending" className="max-md:hidden lg:col-span-5">
+          <QuickAdd choices={choices} today={today} since={m.openedOn} lastPeople={m.lastPeople} filed={filedUnder(m)} live />
+        </Card>
+        <Card title="Day by day" className="lg:col-span-7" badge={quiet > 0 && <Badge>{plural(quiet, "day")} at {money(0)}</Badge>} foot={days.some((d) => d.day < m.week) ? "Darker bars are this week." : undefined}>
+          {biggest.cents > 0 ? (
+            <>
+              <p className="text-lg font-medium leading-snug">Most on {biggest.day === today ? "today" : longDay(biggest.day)}, {money(biggest.cents)}.</p>
+              <Bars money={money} label={`Spending on each of the last ${days.length} days. The most was ${money(biggest.cents)}, on ${longDay(biggest.day)}.`}
+                bars={days.map((d) => ({ key: d.day, name: monthly && Number(d.day.slice(8)) % 5 && d.day !== m.month ? "" : String(Number(d.day.slice(8))), title: shortDay(d.day), cents: d.cents, strong: d.day >= m.week }))} />
+            </>
+          ) : <Empty title="Nothing spent yet.">Each day gets a bar here as you add payments.</Empty>}
+        </Card>
+      </div>
       <div className="screen">
         <Card title={budget?.name ?? (unfiledOnly ? "No budget" : monthly ? `${monthName(today)}’s payments` : "All payments")} badge={(
           <div className="flex flex-wrap items-center gap-1.5">
             {filtered && <Badge>{money(inView)} this {per}</Badge>}
+            {q && payments.length > 0 && <Badge>{plural(payments.length, "payment")}, {money(found)}{(more || page > 1) && " on this page"}</Badge>}
             {filtered && <Link href={monthly ? "/spending?view=month" : "/spending"} scroll={false} className="chip small">Every budget</Link>}
             {flagged.length > 0 && <Link href={look ? "/spending" : "/spending?look=1"} scroll={false} className="chip small" aria-current={look}>{look ? "Show all" : `Check ${flagged.length}`}</Link>}
           </div>
@@ -212,28 +231,21 @@ export default async function Page({ searchParams }: PageProps<"/spending">) {
               </ul>
             </Card>
           )}
-          <Card title={`Where it went this ${per}`}>
-            {goes.length ? <Split money={money} parts={goes} label={`This ${per}’s spending by budget. ${goes[0].name} is the largest.`} /> : <Empty title="Nothing spent yet.">Each budget’s part shows up here.</Empty>}
+          <Card title="Where it goes" foot={goes.length > 1 ? "Press a name to see only its payments. Press it again for all of them." : undefined}>
+            {goes.length ? (
+              <RingList whole={goes.reduce((n, g) => n + g.cents, 0)} big={moneyRound(spentCents)} small={`this ${per}`} chosen={here} label={`This ${per}’s spending by budget. ${goes[0].name} is the largest.`}
+                rows={goes.map((g) => ({ id: g.id, name: g.name, cents: g.cents, color: g.color, text: money(g.cents), href: g.id === here ? everywhere : `/spending?${monthly ? "view=month&" : ""}budget=${g.id}` }))} />
+            ) : <Empty title="Nothing spent yet.">Each budget’s part shows up here.</Empty>}
           </Card>
-          <Card title={monthly ? "Next to last month" : "Next to usual"} badge={usual && <Badge good={gap <= 0}>{monthly ? (gap > 0 ? "Higher" : "Lower") : gap > 0 ? "Above usual" : "Below usual"}</Badge>}>
+          <Card title={monthly ? "Next to last month" : "Next to usual"} badge={usual && <Badge good={gap <= 0}>{monthly ? (gap > 0 ? "Higher" : "Lower") : gap > 0 ? "Above usual" : "Below usual"}</Badge>}
+            foot={usual ? <>{m.pay.cadence === "irregular" ? "A new week" : "Payday"} in {plural(m.safe.days, "day")}.</> : undefined}>
             {usual ? (
               <>
                 <p className="mb-5 text-lg font-medium leading-snug">{moneyRound(Math.abs(gap))} {gap > 0 ? "more" : "less"} than {monthly ? `by ${shortDay(sameDay)}` : `usual by ${weekdayName(today)}`}.</p>
-                <Compare color="var(--coin)" rows={[{ name: monthly ? monthName(lastMonth) : "Usually", text: money(usual.usualCents), value: usual.usualCents }, { name: "So far", text: money(usual.nowCents), value: usual.nowCents }]} />
+                <Blocks rows={[{ name: monthly ? monthName(lastMonth) : "Usually", text: moneyRound(usual.usualCents), value: usual.usualCents }, { name: "So far", text: moneyRound(usual.nowCents), value: usual.nowCents }]} />
               </>
             ) : monthly ? <Empty title="Nothing to compare yet.">After one full month of records, this shows whether you’re spending more or less than the month before.</Empty> : <Learning weeks={m.weeks.length} />}
           </Card>
-          {biggest.cents > 0 && (
-            <div className="card card-plain">
-              <Fold title="Day by day" hint={`Most on ${biggest.day === today ? "today" : longDay(biggest.day)}, ${money(biggest.cents)}`}>
-                <div className="pt-4">
-                  <Bars money={money} label={`Spending on each of the last ${days.length} days. The most was ${money(biggest.cents)}, on ${longDay(biggest.day)}.`}
-                    bars={days.map((d) => ({ key: d.day, name: monthly && Number(d.day.slice(8)) % 5 && d.day !== m.month ? "" : String(Number(d.day.slice(8))), title: shortDay(d.day), cents: d.cents, strong: d.day >= m.week }))} />
-                  {days.some((d) => d.day < m.week) && <p className="small mt-3 text-soft">Darker bars are this week.</p>}
-                </div>
-              </Fold>
-            </div>
-          )}
         </div>
       </div>
     </>

@@ -34,7 +34,7 @@ export const phoneSize = { viewport: { width: 390, height: 844 }, deviceScaleFac
 export const at = (page, path) => page.waitForURL((u) => u.pathname === path);
 export const step = (name) => console.log("ok  ", name);
 /** Opens everything folded away on a page. */
-export const unfold = async (page) => { await page.locator("main h1").waitFor(); await page.evaluate(() => { for (const d of document.querySelectorAll("main details")) d.open = true; }); };
+export const unfold = async (page) => { await page.locator("main h1").waitFor(); await page.evaluate(() => { for (const d of document.querySelectorAll("main details")) d.open = true; for (const box of document.querySelectorAll("main .show-all")) box.checked = true; }); };
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
 /** The same browser opened again later: its cookies are kept, and the hour-long token inside them has run out. */
 export async function reopen(page) {

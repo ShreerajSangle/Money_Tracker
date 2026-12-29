@@ -32,11 +32,12 @@ beforeAll(async () => {
     insert into transactions (user_id, kind, delta_cents, label, occurred_on, parts, items) select a.user_id, 'spending', -900, 'Two budgets', '2026-12-23',
       jsonb_build_array(jsonb_build_object('category_id', a.id, 'cents', 500), jsonb_build_object('category_id', b.id, 'cents', 400)), '[{"name":"Soap","cents":400}]' from categories a join categories b using (user_id) where a.name = 'Food' and b.name = 'Home';
     update uploads set path = user_id || '/waiting.jpg';
+    update goals set picture_path = user_id || '/lisbon.jpg';
     update drafts d set status = 'linked', decided_at = now(), payment_id = t.id, dismissed = '{unusual}' from transactions t where t.user_id = d.user_id and t.label = 'Coffee';
     insert into transactions (user_id, kind, delta_cents, label, to_savings_id, occurred_on) select user_id, 'income', 50000, 'Pay into savings', id, '2026-12-23' from savings;
     insert into transactions (user_id, kind, delta_cents, label, occurred_on)
       select user_id, 'spending', -n, 'Zoë’s café €' || n, '2026-12-20' from members, generate_series(1, 700) n;`); // more than one page of rows
-  await live.db.query("insert into storage.objects (bucket_id, name, content, mime) select 'receipts', receipt_path, $1::bytea, 'image/jpeg' from transactions where receipt_path is not null union all select 'receipts', path, $1::bytea, 'image/jpeg' from uploads", [photo]);
+  await live.db.query("insert into storage.objects (bucket_id, name, content, mime) select 'receipts', receipt_path, $1::bytea, 'image/jpeg' from transactions where receipt_path is not null union all select 'receipts', path, $1::bytea, 'image/jpeg' from uploads union all select 'receipts', picture_path, $1::bytea, 'image/jpeg' from goals", [photo]);
   said = (await run(from, ["save", folder])).out;
   file = join(folder, readdirSync(folder)[0] ?? "none");
 }, 60_000);
@@ -49,7 +50,7 @@ describe("backup", () => {
   });
 
   it("saves one file only this computer's user can open, with nothing readable inside", () => {
-    expect(said).toMatch(/Saved 3 people, 21\d\d transactions, 6 receipts\.\nOpened it again to check: everything matches/);
+    expect(said).toMatch(/Saved 3 people, 21\d\d transactions, 9 receipts\.\nOpened it again to check: everything matches/);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const raw = readFileSync(file).toString("latin1");
     for (const word of ["Coffee", "example.com", "Owner", "transactions", passphrase, secret]) expect(raw).not.toContain(word);

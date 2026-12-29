@@ -16,9 +16,9 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, view
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   // Reading a cookie also keeps every page rendered per request, which the script policy needs.
-  const theme = (await cookies()).get("theme")?.value === "dark" ? "dark" : "light";
+  const jar = await cookies(), theme = jar.get("theme")?.value === "dark" ? "dark" : "light";
   return (
-    <html lang="en-IE" data-theme={theme} className={`${grotesk.variable} ${remark.variable} antialiased`}>
+    <html lang="en-IE" data-theme={theme} data-motion={jar.get("motion")?.value === "still" ? "still" : undefined} className={`${grotesk.variable} ${remark.variable} antialiased`}>
       <body className="font-sans">{children}</body>
     </html>
   );

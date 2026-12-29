@@ -1,6 +1,6 @@
-import { CalendarDays, ChartColumn, ChartPie, CreditCard, LayoutGrid, Landmark, ListChecks, ReceiptText, Target } from "lucide-react";
+import { CalendarDays, ChartColumn, ChartPie, CreditCard, LayoutGrid, Landmark, ReceiptText, Target } from "lucide-react";
 
-/** What is still to come. One place in the menu, four pages behind it. */
+/** What is still to come, and where the money is. */
 export const plans = [
   { href: "/bills", label: "Bills", icon: CalendarDays },
   { href: "/goals", label: "Goals", icon: Target },
@@ -12,9 +12,6 @@ export const places = [
   { href: "/", label: "Overview", icon: LayoutGrid },
   { href: "/spending", label: "Spending", icon: ReceiptText },
   { href: "/budgets", label: "Budgets", icon: ChartPie },
-  { href: "/bills", label: "Plan", icon: ListChecks },
+  ...plans,
   { href: "/reports", label: "Reports", icon: ChartColumn },
 ] as const;
-
-/** Whether a menu entry stands for the page that is open. */
-export const isHere = (href: string, path: string) => href === path || (href === "/bills" && plans.some((p) => p.href === path));

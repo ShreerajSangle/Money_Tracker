@@ -60,7 +60,8 @@ export function PayMore({ debts }: { debts: { id: string; name: string; owedCent
                 { name: "Now", text: now ? when(now.payments) : "Not shrinking", value: now?.payments ?? (later?.payments ?? 1) * 2 },
                 { name: `With ${money(extra)} more`, text: later ? when(later.payments) : "Not shrinking", value: later?.payments ?? 1 },
               ]} />
-              <p className="small mt-auto text-soft">{now && later && `${plural(now.payments, "payment")} become ${later.payments}. `}To pay this much for good, edit the debt’s payment.</p>
+              {now && later && <p className="small text-soft">{plural(now.payments, "payment")} become {later.payments}.</p>}
+              <ActionForm action={() => setAmount("debts", debt.id, debt.paymentCents + extra)} className="mt-auto grid gap-2" submit={`Pay ${money(debt.paymentCents + extra)} each time`} />
             </>
           );
         }}

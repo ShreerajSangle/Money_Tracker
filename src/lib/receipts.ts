@@ -15,12 +15,13 @@ export function typeOf(bytes: Uint8Array): keyof typeof receiptTypes | null {
   return text.startsWith("%PDF-") ? "pdf" : null;
 }
 
-/** Stores a file in the person's own folder. The path is null when no file was chosen. */
-export async function storeReceipt(db: Db, person: string, file: FormDataEntryValue | null): Promise<{ path: string | null; error?: string }> {
+/** Stores a file in the person's own folder. The path is null when no file was chosen. A goal's picture has to be a photo. */
+export async function storeReceipt(db: Db, person: string, file: FormDataEntryValue | null, photoOnly = false): Promise<{ path: string | null; error?: string }> {
   if (!(file instanceof File) || file.size === 0) return { path: null };
   if (file.size > MAX_BYTES) return { path: null, error: "That file is over 4 MB. Try a smaller one." };
   const bytes = new Uint8Array(await file.arrayBuffer()), type = typeOf(bytes);
   if (!type) return { path: null, error: "Add a photo or a PDF. Other files can’t be kept here." };
+  if (photoOnly && type === "pdf") return { path: null, error: "Add a photo, not a PDF." };
   const path = `${person}/${randomUUID()}.${type}`;
   const { error } = await db.storage.from("receipts").upload(path, bytes, { contentType: receiptTypes[type] });
   return error ? { path: null, error: "The file wasn’t saved. Try again in a moment." } : { path };
