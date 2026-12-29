@@ -6,13 +6,13 @@ import { Confirm } from "./action-form";
 import { Field, Problem } from "./forms";
 
 /** Says where the link went. Only when it couldn't be emailed does the link itself show, to pass on by hand. */
-function Outcome({ state: { sent, link } }: { state: AdminState }) {
+function Outcome({ state: { sent, link, limited } }: { state: AdminState }) {
   const [copied, setCopied] = useState(false);
   if (sent) return <p className="rounded-2xl bg-well p-4 font-medium" role="status">Sent to <span className="break-all">{sent}</span>. It comes from “Supabase Auth” and its link works once, so tell them to look out for it.</p>;
   if (!link) return null;
   return (
     <div className="grid gap-2 rounded-2xl bg-well p-4" role="status">
-      <p className="font-medium">The email couldn’t be sent. Send this link privately. It works once and won’t be shown again.</p>
+      <p className="font-medium">{limited ? "Supabase’s limit of 2 emails an hour is used up. Try again in an hour, or send this link privately yourself." : "The email couldn’t be sent. Send this link privately."} It works once and won’t be shown again.</p>
       <code className="small break-all">{link}</code>
       <button type="button" className="button justify-self-start" onClick={async () => { await navigator.clipboard.writeText(link); setCopied(true); }}>
         {copied ? "Copied" : "Copy link"}

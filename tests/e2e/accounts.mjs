@@ -156,6 +156,6 @@ await run(100, async (db) => {
   await go(phone, ""); await shot(phone, "phone-overview", { fullPage: true });
   step("on a phone, the middle button also takes salary and transfers");
   await go(me, "admin"); await me.getByRole("button", { name: "Send invite" }).waitFor(); await me.getByLabel("Name").fill("Bo"); await me.getByLabel("Email").fill("bo@example.com"); await press(me, "Send invite");
-  await me.getByText("The email couldn’t be sent. Send this link privately.").waitFor(); assert.match(await me.locator("code").innerText(), /\/welcome#invite\.\w+$/);
+  await me.getByText("Supabase’s limit of 2 emails an hour is used up.").waitFor(); await shot(me, "admin-limit", { fullPage: true }); assert.match(await me.locator("code").innerText(), /\/welcome#invite\.\w+$/);
   step("past Supabase’s hourly limit, Admin gives the link instead");
 }, { code, people, mail: false });

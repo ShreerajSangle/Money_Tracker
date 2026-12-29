@@ -24,6 +24,8 @@ const link = (type: "invite" | "recovery", token: string) => `${env.siteUrl}/wel
 const emailed = { redirectTo: `${env.siteUrl}/welcome` };
 // Logs only the reason, never the address.
 const wasSent = (error: { code?: string; status?: number } | null) => { if (error) console.error("Supabase couldn’t email a link:", error.code ?? error.status ?? "unknown"); return !error; };
+/** Supabase sends only a few emails an hour until a sender of your own is connected. */
+const limited = (error: { code?: string } | null) => error?.code === "over_email_send_rate_limit";
 
 /** Has Supabase email the invite. Returns the link only when it wasn't emailed, to pass on by hand. */
 export async function createInvite(email: string, displayName: string) {
@@ -43,7 +45,7 @@ export async function createInvite(email: string, displayName: string) {
     }
   }
   await db.from("activity_log").insert({ user_id: userId, kind: "invited" });
-  return made ? link("invite", made.data.properties!.hashed_token) : undefined;
+  return made ? { link: link("invite", made.data.properties!.hashed_token), limited: limited(mailed.error) } : {};
 }
 
 /** Closes the database first, so access ends even if a later step fails. */
@@ -74,10 +76,11 @@ export async function resetAccess(userId: string) {
   const { data: found, error: userError } = await db.auth.admin.getUserById(userId);
   check(userError);
   const email = found.user!.email!;
-  if (wasSent((await db.auth.resetPasswordForEmail(email, emailed)).error)) return { email };
+  const mailed = await db.auth.resetPasswordForEmail(email, emailed);
+  if (wasSent(mailed.error)) return { email };
   const { data, error } = await db.auth.admin.generateLink({ type: "recovery", email });
   check(error);
-  return { email, link: link("recovery", data.properties!.hashed_token) };
+  return { email, link: link("recovery", data.properties!.hashed_token), limited: limited(mailed.error) };
 }
 
 /** Whether anyone but the owner can still get in, or is about to. */

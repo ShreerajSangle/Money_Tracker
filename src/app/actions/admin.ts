@@ -5,22 +5,22 @@ import { z } from "zod";
 import { requireOwner } from "@/lib/access";
 import { createInvite, removeAccess, resetAccess } from "@/lib/supabase/admin";
 
-/** `sent` is the address a link was emailed to. `link` is only there when it wasn't, so it can be passed on by hand. */
-export type AdminState = { error?: string; link?: string; sent?: string };
+/** `sent` is the address a link was emailed to. `link` is only there when it wasn't, so it can be passed on by hand, and `limited` says the hourly limit was why. */
+export type AdminState = { error?: string; link?: string; limited?: boolean; sent?: string };
 
 export async function invite(_: AdminState, form: FormData): Promise<AdminState> {
   await requireOwner();
   const input = z.object({ name: z.string().trim().min(1).max(60), email: z.email().max(254) })
     .safeParse({ name: form.get("name"), email: form.get("email") });
   if (!input.success) return { error: "Enter a name and a valid email." };
-  let link: string | undefined;
+  let made: Awaited<ReturnType<typeof createInvite>>;
   try {
-    link = await createInvite(input.data.email, input.data.name);
+    made = await createInvite(input.data.email, input.data.name);
   } catch {
     return { error: "Couldn’t create the invite. They may already have one: use Reset access instead." };
   }
   revalidatePath("/admin");
-  return link ? { link } : { sent: input.data.email };
+  return made.link ? made : { sent: input.data.email };
 }
 
 export async function remove(_: AdminState, form: FormData): Promise<AdminState> {
@@ -47,5 +47,5 @@ export async function reset(_: AdminState, form: FormData): Promise<AdminState> 
     return { error: "Couldn’t finish the reset. They stay locked out until it succeeds, so try again." };
   }
   revalidatePath("/admin");
-  return made.link ? { link: made.link } : { sent: made.email };
+  return made.link ? { link: made.link, limited: made.limited } : { sent: made.email };
 }
