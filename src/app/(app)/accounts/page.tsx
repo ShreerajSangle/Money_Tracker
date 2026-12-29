@@ -4,7 +4,7 @@ import { Sheet } from "@/components/action-form";
 import { Card, More } from "@/components/card";
 import { LineChart } from "@/components/charts";
 import { DotNumber } from "@/components/dot-number";
-import { AddPay, EditSheet, RemoveMovement, SavingsForm, TransferForm } from "@/components/money-fields";
+import { AddPay, BalanceForm, EditSheet, RemoveMovement, SavingsForm, TransferForm } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
 import { PlanTabs } from "@/components/plan-tabs";
 import { bankView } from "@/lib/money/bank";
@@ -78,10 +78,13 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
       <div className="screen">
         <div className="stack">
           <Card title="Main account" badge={(
-            <nav aria-label="How far to look" className="flex gap-1">
-              <Link href="/accounts" scroll={false} className="chip small" aria-current={!month}>{weeklyPay || !fixed ? "This week" : "To payday"}</Link>
-              <Link href="/accounts?view=month" scroll={false} className="chip small" aria-current={month}>4 weeks</Link>
-            </nav>
+            <div className="flex w-full items-center justify-between gap-1 sm:w-auto">
+              <nav aria-label="How far to look" className="flex gap-1">
+                <Link href="/accounts" scroll={false} className="chip small" aria-current={!month}>{weeklyPay || !fixed ? "This week" : "To payday"}</Link>
+                <Link href="/accounts?view=month" scroll={false} className="chip small" aria-current={month}>4 weeks</Link>
+              </nav>
+              <EditSheet title="Edit main account" name="Main account"><BalanceForm cents={m.balanceCents} /></EditSheet>
+            </div>
           )}>
             <DotNumber value={moneyRound(m.balanceCents)} className="h-11 self-start" />
             <LineChart past={past} ahead={ahead} spends={spends} say={(p) => `${p.day === today ? "Today" : `${weekdayShort(p.day)} ${shortDay(p.day)}`}, ${moneyRound(p.cents)}${spent.get(p.day) ? `, ${money(spent.get(p.day)!)} spent` : ""}`} mark={{ point: lowest, text: `Lowest ${money(lowest.cents)}, ${shortDay(lowest.day)}` }}

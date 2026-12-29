@@ -84,6 +84,13 @@ await run(100, async (db) => {
   await go(me, "accounts"); await shows({ "Backup account": "£512.34", "Received this month": "£250" }, "corrected");
   await go(me, "reports"); await me.getByRole("button", { name: /^Edit Salary/ }).click(); await sheet.getByLabel("Which account did it go into?").selectOption({ label: "Main account" }); await press(me, "Save"); await moved();
   await go(me, "accounts"); await shows({ "Main account": "£1,250", "Backup account": "£262.34" }, "salary moved to the right account");
+  const editMain = async (amount) => { await press(me, "Edit Main account"); await sheet.getByLabel("In it now").fill(amount); await press(me, "Save"); };
+  await press(me, "Edit Main account"); assert.equal(await sheet.getByLabel("In it now").inputValue(), "1250", "it starts from what is there"); await shot(me, "accounts-edit-main"); await me.keyboard.press("Escape"); await moved();
+  await editMain("lots"); await see(me, "Enter the balance as a number, like 620.50."); await me.keyboard.press("Escape"); await moved();
+  await editMain("1300.50"); await moved(); await see(me, "Corrected by £50.50."); await shows({ "Main account": "£1,300.50", "Backup account": "£262.34", "Received this month": "£250" }, "main account edited");
+  await go(me, "reports"); for (const [box, amount] of [["Earned", "£250"], ["Spent", "£0"]]) await me.getByRole("region", { name: box, exact: true }).getByRole("img", { name: amount, exact: true }).waitFor();
+  await go(me, "accounts"); await editMain("1250"); await moved(); await shows({ "Main account": "£1,250" }, "main account edited back");
+  step("the main account’s amount can be edited where it is shown, and that is never spending or salary");
   step("a correction leaves the opening balance and what was received alone, and history can’t be deleted by accident");
 
   // A payment on each of the last twelve days, whatever month or week they fall in.
@@ -136,6 +143,7 @@ await run(100, async (db) => {
   await go(phone, "bills"); await phone.getByRole("button", { name: "Add spending, salary, a transfer or files" }).click(); const pop = phone.getByRole("dialog");
   await pop.getByRole("button", { name: "Salary", exact: true }).click(); await shot(phone, "phone-salary"); await pop.getByRole("button", { name: "Transfer", exact: true }).click(); await shot(phone, "phone-transfer");
   await pop.getByLabel("How much").fill("10"); await pop.getByRole("button", { name: "Move it" }).click(); await pop.waitFor({ state: "detached" });
+  await go(phone, "accounts"); await phone.getByRole("button", { name: "Edit Main account" }).scrollIntoViewIfNeeded(); await shot(phone, "phone-accounts");
   await go(phone, ""); await shot(phone, "phone-overview", { fullPage: true });
   step("on a phone, the middle button also takes salary and transfers");
 }, { code, people });

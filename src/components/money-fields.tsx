@@ -2,7 +2,7 @@
 
 import { Check, Minus, Pencil, Plus, Trash2 } from "lucide-react";
 import { startTransition, useEffect, useEffectEvent, useId, useOptimistic, useRef, useState, type ReactNode, type RefObject } from "react";
-import { addPay, addSpending, payBill, payDebt, removeItem, removeMovement, saveSavings, setAmount, setCategory, transfer } from "@/app/actions/money";
+import { addPay, addSpending, correctBalance, payBill, payDebt, removeItem, removeMovement, saveSavings, setAmount, setCategory, transfer } from "@/app/actions/money";
 import { amountText } from "@/lib/money/format";
 import { parseAmount, parseQuickAdd } from "@/lib/money/parse";
 import { AddFiles, type Photos } from "./add-files";
@@ -142,6 +142,15 @@ export function SavingsForm({ account }: { account?: Account & { balanceCents: n
     <ActionForm action={saveSavings} hidden={{ id: account?.id ?? "" }} submit={account ? "Save" : "Add account"}>
       <Field label="Name" name="name" defaultValue={account?.name} maxLength={60} placeholder="Backup account" autoComplete="off" required />
       <Amount label="In it now" name="balance" defaultValue={account && amountText(account.balanceCents)} placeholder="0" required hint={account ? "Got interest, or doesn’t match your bank? Enter the real amount and we’ll record the difference as a correction." : "This is its opening balance. It isn’t counted as salary."} />
+    </ActionForm>
+  );
+}
+
+/** The main account's amount. The difference is recorded, so nothing already entered changes. */
+export function BalanceForm({ cents }: { cents: number }) {
+  return (
+    <ActionForm action={correctBalance} submit="Save">
+      <Amount label="In it now" name="balance" defaultValue={amountText(cents)} required hint="Enter what your bank says. We’ll record the difference as a correction, not as spending or salary." />
     </ActionForm>
   );
 }
