@@ -143,6 +143,12 @@ fieldset { min-width: 0; } /* or a long name inside one pushes the whole form wi
 .icon-button:disabled { color: var(--ink-soft); background: var(--well); cursor: not-allowed; }
 @media (hover: hover) { .icon-button:hover:not(:disabled) { background: var(--well); } .button:hover:not(:disabled, :active) { transform: translateY(-1px); box-shadow: 0 6px 16px var(--line); } }
 
+/* An amount that opens what it is made of. Its cell hangs out by the padding, so figures still line up. */
+.amount-button { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.5rem; padding: 0 0.625rem; border-radius: 999px; font-weight: 600; white-space: nowrap; cursor: pointer; touch-action: manipulation; transition: background-color var(--quick); }
+.amount-button svg { flex-shrink: 0; color: var(--ink-soft); }
+.amount-button:active { background: var(--well); }
+@media (hover: hover) { .amount-button:hover { background: var(--well); } }
+
 .field { width: 100%; min-height: 2.75rem; border-radius: 0.875rem; border: 1px solid var(--field-edge); background-color: var(--raised); color: var(--ink); padding: 0.5rem 0.875rem; font-size: 1rem; }
 .field[aria-invalid="true"] { border-color: var(--alert); }
 .field::placeholder { color: color-mix(in oklab, var(--ink-soft) 80%, transparent); opacity: 1; }

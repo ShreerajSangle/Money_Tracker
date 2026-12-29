@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Plus, Undo2, Wallet } from "lucide-react";
+import { ArrowLeftRight, Pencil, Plus, Undo2, Wallet } from "lucide-react";
 import Link from "next/link";
 import { Sheet } from "@/components/action-form";
 import { Card, More } from "@/components/card";
@@ -15,15 +15,20 @@ import { loadMoney, type Money } from "@/lib/money/load";
 export const metadata = { title: "Accounts" };
 type Savings = Money["savings"][number];
 
+/** Changes one account, from a pencil or from the amount itself. */
+function EditAccount({ id, m, amount }: { id: string | null; m: Money; amount?: string }) {
+  const s = m.savings.find((a) => a.id === id);
+  if (!s) return <EditSheet title="Edit main account" name="Main account" amount={amount}><BalanceForm cents={m.balanceCents} /></EditSheet>;
+  return <EditSheet title="Edit savings account" name={s.name} amount={amount} remove={{ table: "savings", id: s.id, ask: `Delete ${s.name}? Your transfers to and from it are removed, which returns ${m.money(s.inCents - s.outCents)} to your main account here.` }}><SavingsForm account={s} /></EditSheet>;
+}
+
 /** What is in one savings account, and what was moved in and out of it. */
 function SavingsCard({ account: s, m }: { account: Savings; m: Money }) {
   const { money } = m;
   const moves = m.recent.filter((t) => t.kind === "savings" && (t.savings_id === s.id || t.to_savings_id === s.id)).slice(0, 5);
   const due = m.bills.find((b) => b.savingsId === s.id && b.next <= addDays(m.today, 14));
   return (
-    <Card title={s.name} badge={(
-      <EditSheet title="Edit savings account" name={s.name} remove={{ table: "savings", id: s.id, ask: `Delete ${s.name}? Your transfers to and from it are removed, which returns ${money(s.inCents - s.outCents)} to your main account here.` }}><SavingsForm account={s} /></EditSheet>
-    )}>
+    <Card title={s.name} badge={<EditAccount id={s.id} m={m} />}>
       <div className="grid gap-x-10 gap-y-8 md:grid-cols-2">
         <section aria-label={`In ${s.name}`}>
           <DotNumber value={money(s.balanceCents)} className="h-11" />
@@ -62,6 +67,7 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
   const until = addDays(today, month ? 28 : safe.days);
   const { past, ahead, spends, lowest } = bankView(m, month ? addDays(today, -14) : m.week, until), spent = new Map(spends.map((s) => [s.day, s.cents]));
   const savings = m.savings.map(({ id, name }) => ({ id, name })), all = m.accounts.reduce((n, a) => n + a.balanceCents, 0);
+  const addPay = <AddPay savings={savings} today={today} since={m.openedOn} choices={m.budgets} />;
   const addSavings = <Sheet title="Add a savings account" className="button button-quiet" trigger={<><Plus aria-hidden size={18} />Add a savings account</>}><SavingsForm /></Sheet>;
 
   return (
@@ -70,7 +76,7 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
       <PageHead today={today} title={`${money(all)} in all.`} remark={lowest.cents < 0 ? "It dips below zero ahead." : m.savings.length ? "Across every account." : "In your main account."}
         action={(
           <div className="flex flex-wrap gap-2">
-            <Sheet title="Salary received" trigger={<><Wallet aria-hidden size={18} />Salary received</>}><AddPay savings={savings} today={today} since={m.openedOn} choices={m.budgets} /></Sheet>
+            <Sheet title="Salary received" trigger={<><Wallet aria-hidden size={18} />Salary received</>}>{addPay}</Sheet>
             {savings.length > 0 && <Sheet title="Move money" className="button button-quiet" trigger={<><ArrowLeftRight aria-hidden size={18} />Move money</>}><TransferForm savings={savings} today={today} since={m.openedOn} /></Sheet>}
           </div>
         )}
@@ -83,7 +89,7 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
                 <Link href="/accounts" scroll={false} className="chip small" aria-current={!month}>{weeklyPay || !fixed ? "This week" : "To payday"}</Link>
                 <Link href="/accounts?view=month" scroll={false} className="chip small" aria-current={month}>4 weeks</Link>
               </nav>
-              <EditSheet title="Edit main account" name="Main account"><BalanceForm cents={m.balanceCents} /></EditSheet>
+              <EditAccount id={null} m={m} />
             </div>
           )}>
             <DotNumber value={moneyRound(m.balanceCents)} className="h-11 self-start" />
@@ -96,11 +102,19 @@ export default async function Page({ searchParams }: PageProps<"/accounts">) {
         </div>
         <div className="stack">
           <Card title="Your accounts">
-            <dl className="grid gap-2">
-              {m.accounts.map((a) => <div key={a.id} className="flex justify-between gap-4"><dt className="min-w-0 truncate">{a.name}</dt><dd className="font-semibold">{money(a.balanceCents)}</dd></div>)}
+            <dl>
+              {m.accounts.map((a) => <div key={a.id} className="flex items-center justify-between gap-4"><dt className="min-w-0 truncate">{a.name}</dt><dd className="-mr-2.5"><EditAccount id={a.id} m={m} amount={money(a.balanceCents)} /></dd></div>)}
             </dl>
-            <dl className="mt-4 grid gap-2 border-t border-line pt-4">
-              {([["Received this week", m.receivedWeekCents], ["Received this month", m.receivedMonthCents]] as const).map(([name, cents]) => <div key={name} className="flex justify-between gap-4"><dt className="text-soft">{name}</dt><dd className="font-semibold">{money(cents)}</dd></div>)}
+            {/* Totals of what was entered, so they change through the entries. */}
+            <dl className="mt-2 border-t border-line pt-2">
+              {([["Received this week", m.receivedWeekCents], ["Received this month", m.receivedMonthCents]] as const).map(([name, cents]) => (
+                <div key={name} className="flex items-center justify-between gap-4">
+                  <dt className="text-soft">{name}</dt>
+                  <dd className="-mr-2.5">{cents
+                    ? <Link href="/reports#earned" className="amount-button" aria-label={`Edit salary, ${name.toLowerCase()} ${money(cents)}`}><Pencil aria-hidden size={14} />{money(cents)}</Link>
+                    : <Sheet title="Salary received" className="amount-button" label={`Add salary, ${name.toLowerCase()} ${money(cents)}`} trigger={<><Plus aria-hidden size={14} />{money(cents)}</>}>{addPay}</Sheet>}</dd>
+                </div>
+              ))}
             </dl>
             <div className="mt-5 grid gap-1.5 justify-items-start">
               {addSavings}

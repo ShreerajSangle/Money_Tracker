@@ -258,9 +258,10 @@ export function RemoveMovement({ id, label, ask, children }: { id: string; label
   return <ActionForm action={removeMovement} hidden={{ id }} ask={ask} yes="Delete" said={ask ? "Deleted." : "Undone."} className="contents" buttonClass="icon-button" buttonLabel={label} submit={children ?? <Trash2 aria-hidden size={17} />} />;
 }
 
-export function EditSheet({ title, name, children, remove }: { title: string; name: string; children: ReactNode; remove?: { table: "categories" | "bills" | "goals" | "debts" | "savings"; id: string; ask: string } }) {
+/** Opens from a pencil, or from the amount itself when one is given. */
+export function EditSheet({ title, name, amount, children, remove }: { title: string; name: string; amount?: string; children: ReactNode; remove?: { table: "categories" | "bills" | "goals" | "debts" | "savings"; id: string; ask: string } }) {
   return (
-    <Sheet title={title} trigger={<Pencil aria-hidden size={16} />} className="icon-button" label={`Edit ${name}`}>
+    <Sheet title={title} trigger={<><Pencil aria-hidden size={amount ? 14 : 16} />{amount}</>} className={amount ? "amount-button" : "icon-button"} label={`Edit ${name}${amount ? `, ${amount}` : ""}`}>
       {children}
       {remove && <ActionForm action={removeItem} hidden={{ table: remove.table, id: remove.id }} ask={remove.ask} yes="Delete" said={`${name} is deleted.`} className="mt-3 grid gap-2" submit={`Delete ${name}`} busy="Deleting…" buttonClass="button button-quiet text-alert" />}
     </Sheet>

@@ -98,7 +98,7 @@ export default async function Page({ searchParams }: PageProps<"/reports">) {
           </nav>
         )}>
           <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
-            <section aria-label="Earned" className="sm:max-lg:col-span-2">
+            <section id="earned" aria-label="Earned" className="scroll-mt-6 sm:max-lg:col-span-2">
               <h3 className="mb-3 font-medium text-soft">Earned</h3>
               <DotNumber value={money(main.inCents)} className="h-9" />
               {going && <p className="small mt-3 text-soft">{money(m.receivedWeekCents)} this week, since {weekdayName(m.week)}.</p>}

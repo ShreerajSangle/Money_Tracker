@@ -39,6 +39,7 @@ await run(100, async (db) => {
   await go(me, "budgets"); await see(me, "£300 left this month."); await go(me, "accounts");
   step("setup saves what each account already holds, and none of it counts as received");
 
+  await press(me, "Add salary, received this month £0"); await sheet.getByLabel("What you received").waitFor(); await me.keyboard.press("Escape"); await sheet.waitFor({ state: "detached" });
   const receive = async (amount, into) => {
     await press(me, "Salary received"); await sheet.getByLabel("What you received").fill(amount);
     if (into) await sheet.getByLabel("Which account did it go into?").selectOption({ label: into });
@@ -90,6 +91,14 @@ await run(100, async (db) => {
   await editMain("1300.50"); await moved(); await see(me, "Corrected by £50.50."); await shows({ "Main account": "£1,300.50", "Backup account": "£262.34", "Received this month": "£250" }, "main account edited");
   await go(me, "reports"); for (const [box, amount] of [["Earned", "£250"], ["Spent", "£0"]]) await me.getByRole("region", { name: box, exact: true }).getByRole("img", { name: amount, exact: true }).waitFor();
   await go(me, "accounts"); await editMain("1250"); await moved(); await shows({ "Main account": "£1,250" }, "main account edited back");
+  // The same from the amounts in "Your accounts".
+  const yours = me.locator("section").filter({ has: me.getByRole("heading", { name: "Your accounts" }) }), tap = (role, name) => yours.getByRole(role, { name, exact: true }).click();
+  await tap("button", "Edit Main account, £1,250"); await sheet.getByLabel("In it now").fill("-780.97"); await press(me, "Save"); await moved(); await shows({ "Main account": "−£780.97" }, "overdrawn, from the list"); await shot(me, "accounts-list", { fullPage: true });
+  await tap("button", "Edit Main account, −£780.97"); assert.equal(await sheet.getByLabel("In it now").inputValue(), "-780.97"); await sheet.getByLabel("In it now").fill("1250"); await press(me, "Save"); await moved();
+  await tap("button", "Edit Backup account, £262.34"); await sheet.getByLabel("In it now").fill("300"); await press(me, "Save"); await moved(); await shows({ "Main account": "£1,250", "Backup account": "£300", "Holiday pot": "£200" }, "savings edited from the list");
+  await tap("button", "Edit Backup account, £300"); await sheet.getByLabel("In it now").fill("262.34"); await press(me, "Save"); await moved();
+  await tap("link", "Edit salary, received this week £250"); await me.waitForURL(/\/reports#earned$/); await me.getByRole("button", { name: /^Edit Salary/ }).waitFor(); await go(me, "accounts");
+  step("every amount in Your accounts can be edited there, and received totals lead to their entries");
   step("the main account’s amount can be edited where it is shown, and that is never spending or salary");
   step("a correction leaves the opening balance and what was received alone, and history can’t be deleted by accident");
 
@@ -143,7 +152,7 @@ await run(100, async (db) => {
   await go(phone, "bills"); await phone.getByRole("button", { name: "Add spending, salary, a transfer or files" }).click(); const pop = phone.getByRole("dialog");
   await pop.getByRole("button", { name: "Salary", exact: true }).click(); await shot(phone, "phone-salary"); await pop.getByRole("button", { name: "Transfer", exact: true }).click(); await shot(phone, "phone-transfer");
   await pop.getByLabel("How much").fill("10"); await pop.getByRole("button", { name: "Move it" }).click(); await pop.waitFor({ state: "detached" });
-  await go(phone, "accounts"); await phone.getByRole("button", { name: "Edit Main account" }).scrollIntoViewIfNeeded(); await shot(phone, "phone-accounts");
+  await go(phone, "accounts"); await phone.getByRole("button", { name: "Edit Main account", exact: true }).scrollIntoViewIfNeeded(); await shot(phone, "phone-accounts");
   await go(phone, ""); await shot(phone, "phone-overview", { fullPage: true });
   step("on a phone, the middle button also takes salary and transfers");
 }, { code, people });
