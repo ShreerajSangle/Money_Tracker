@@ -30,17 +30,33 @@ export async function signIn(_: FormState, form: FormData): Promise<FormState> {
   redirect("/verify");
 }
 
-/** Uses up a one-time link. Runs on a button press, so message previews cannot spend it. */
+/**
+ * Lets someone in with a one-time link. A link the owner passed on is used up here, on a button press, so message previews can't spend it.
+ * A link Supabase emailed was used up when it was opened, and brings a session that still has no code.
+ */
 export async function openInvite(_: FormState, form: FormData): Promise<FormState> {
-  const input = z.object({ type: z.enum(["invite", "recovery"]), token: z.string().regex(/^[\w-]{20,200}$/) })
-    .safeParse({ type: form.get("type"), token: form.get("token") });
+  const input = z.union([
+    z.object({ type: z.enum(["invite", "recovery"]), token: z.string().regex(/^[\w-]{20,200}$/) }),
+    z.object({ access: z.string().max(4000).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/), refresh: z.string().regex(/^[\w-]{8,200}$/) }),
+  ]).safeParse(Object.fromEntries(form));
   const expired = { error: "This link has expired or was already used. Ask for a new one." };
   if (!input.success) return expired;
   const from = await connection(), refused = await refusal("link", from);
   if (refused) return { error: refused };
-  const { error } = await (await userClient()).auth.verifyOtp({ type: input.data.type, token_hash: input.data.token });
+  const db = await userClient();
+  const { data, error } = "token" in input.data
+    ? await db.auth.verifyOtp({ type: input.data.type, token_hash: input.data.token })
+    : await db.auth.setSession({ access_token: input.data.access, refresh_token: input.data.refresh });
   if (!wrong(error)) await giveBack("link", from);
   if (error) return expired;
+  if ("access" in input.data) {
+    // Only for joining. Anyone who already has a password still needs it.
+    const { data: member } = await db.from("members").select("status").eq("user_id", data.user!.id).maybeSingle();
+    if (member?.status !== "invited") {
+      await db.auth.signOut({ scope: "local" });
+      return expired;
+    }
+  }
   redirect("/set-up");
 }
 

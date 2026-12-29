@@ -87,7 +87,7 @@ export const ownerLink = async () => (await promisify(execFile)("node", ["script
 
 /** Runs the checks, then always stops everything it started. `people` can already sign in, see startFakeSupabase. */
 export async function run(seconds, checks, people) {
-  const fake = await startFakeSupabase(api, "test-secret", people);
+  const fake = await startFakeSupabase(api, "test-secret", people, site);
   env.OWNER_EMAIL = people?.people.find((p) => p.role === "owner").email ?? "owner@example.com";
   const next = spawn("node_modules/.bin/next", ["start", "-p", String(app)], { env, stdio: ["ignore", "pipe", "pipe"] });
   let log = ""; next.stdout.on("data", (d) => (log += d)); next.stderr.on("data", (d) => (log += d));

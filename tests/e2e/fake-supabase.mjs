@@ -20,7 +20,7 @@ export function totp(secret, at = Date.now()) {
 }
 
 /** `demo` adds people who can already sign in, all with one fixed code: { code, people: [{ name, role, email, password }] }. */
-export async function startFakeSupabase(port, secretKey, demo) {
+export async function startFakeSupabase(port, secretKey, demo, site) {
   const db = new PGlite();
   await db.exec(readFileSync(join(root, "tests/db/supabase-stub.sql"), "utf8"));
   const dir = join(root, "supabase/migrations");
@@ -29,7 +29,24 @@ export async function startFakeSupabase(port, secretKey, demo) {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = { ...createPublicKey(privateKey).export({ format: "jwk" }), kid: "test", alg: "ES256", use: "sig", key_ops: ["verify"] };
   const b64 = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
-  const users = new Map(), sessions = new Map(), links = new Map();
+  const users = new Map(), sessions = new Map(), links = new Map(), mail = [];
+  /** Makes a one-time link, as Supabase does. An invited person who hasn't joined can be invited again. */
+  const newLink = async (type, email, back) => {
+    let u = [...users.values()].find((x) => x.email === email);
+    if (type === "invite") {
+      if (u && !u.invited) return null;
+      if (!u) {
+        u = { id: randomUUID(), email, invited: true, factors: [], created_at: new Date().toISOString() };
+        users.set(u.id, u);
+        await db.query("insert into auth.users (id, email) values ($1, $2)", [u.id, u.email]);
+      }
+      for (const [token, l] of links) if (l.user === u.id) links.delete(token);
+    }
+    const token = randomBytes(28).toString("hex");
+    links.set(token, { user: u.id, type, expires: now() + 86400 });
+    if (back) mail.push({ to: email, html: `<h2>You've been invited</h2><p><a href="http://127.0.0.1:${port}/auth/v1/verify?token=${token}&type=${type}&redirect_to=${encodeURIComponent(back)}">Accept invitation</a></p>` });
+    return { u, token };
+  };
   for (const { name, role, email, password } of demo?.people ?? []) {
     const u = { id: randomUUID(), email, password, created_at: new Date().toISOString(), factors: [{ id: randomUUID(), status: "verified", friendly_name: "Demo phone", secret: "A".repeat(32) }] };
     users.set(u.id, u);
@@ -133,24 +150,35 @@ export async function startFakeSupabase(port, secretKey, demo) {
       const s = [...sessions.values()].find((x) => x.refresh === body.refresh_token);
       return s && users.has(s.user) && !users.get(s.user).banned ? { status: 200, body: issue(s) } : fail(400, "refresh_token_not_found");
     }
+    // Opening an emailed link: Supabase uses it up, then sends the browser back with a session after the "#".
+    if (path === "/verify" && req.method === "GET") {
+      const token = url.searchParams.get("token"), link = links.get(token), back = url.searchParams.get("redirect_to");
+      if (!link || link.expires < now()) return { status: 303, location: `${back}#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired` };
+      links.delete(token); delete users.get(link.user).invited;
+      const { user, ...session } = open(users.get(link.user), "otp"); void user;
+      return { status: 303, location: `${back}#${new URLSearchParams({ ...session, type: link.type })}` };
+    }
     if (path === "/verify") {
       const link = links.get(body.token_hash);
       if (!link || link.type !== body.type || link.expires < now()) return fail(403, "otp_expired");
-      links.delete(body.token_hash);
+      links.delete(body.token_hash); delete users.get(link.user).invited;
       return { status: 200, body: open(users.get(link.user), "otp") };
+    }
+    // Supabase's own emails: kept in `mail`, never sent. It refuses bounce@, or everyone with `mail: false`, and saves nobody when it does.
+    if (path === "/invite" || path === "/recover") {
+      if (path === "/invite" && !admin) return fail(403, "not_admin");
+      if (body.email.startsWith("bounce@")) return fail(500, "unexpected_failure");
+      if (demo?.mail === false) return fail(429, "over_email_send_rate_limit");
+      const back = url.searchParams.get("redirect_to"); // only this site's own pages, as Supabase does
+      const made = await newLink(path === "/invite" ? "invite" : "recovery", body.email, back?.startsWith(`${site}/`) ? back : site);
+      return made ? { status: 200, body: path === "/invite" ? publicUser(made.u) : {} } : fail(422, "email_exists");
     }
     if (path.startsWith("/admin/")) {
       if (!admin) return fail(403, "not_admin");
       if (path === "/admin/generate_link") {
-        let u = [...users.values()].find((x) => x.email === body.email);
-        if (body.type === "invite") {
-          if (u) return fail(422, "email_exists");
-          u = { id: randomUUID(), email: body.email, factors: [], created_at: new Date().toISOString() };
-          users.set(u.id, u);
-          await db.query("insert into auth.users (id, email) values ($1, $2)", [u.id, u.email]);
-        }
-        const token = randomBytes(28).toString("hex");
-        links.set(token, { user: u.id, type: body.type, expires: now() + 86400 });
+        const made = await newLink(body.type, body.email);
+        if (!made) return fail(422, "email_exists");
+        const { u, token } = made;
         return { status: 200, body: { ...publicUser(u), hashed_token: token, verification_type: body.type, action_link: "", email_otp: "", redirect_to: "" } };
       }
       const [, , , id, , factor] = path.split("/");
@@ -203,6 +231,7 @@ export async function startFakeSupabase(port, secretKey, demo) {
     let out;
     try { out = files ? await storage(req, url.pathname.replace("/storage/v1/object/", ""), raw, claims, admin) : url.pathname.startsWith("/rest/") ? await rest(req, url, body, claims, admin) : await auth(req, url.pathname.replace("/auth/v1", ""), url, body, claims, admin); }
     catch (e) { console.error("fake supabase:", req.method, url.pathname, e); out = fail(500, "fake_crashed"); }
+    if (out.location) { res.writeHead(out.status, { location: out.location }); return res.end(); }
     if (out.file) { res.writeHead(200, { "content-type": out.file.mime }); return res.end(out.file.content); }
     res.writeHead(out.status, { "content-type": "application/json", ...(out.range && { "content-range": out.range }), "x-supabase-api-version": "2024-01-01" });
     res.end(out.body === undefined ? undefined : JSON.stringify(out.body));
@@ -210,5 +239,5 @@ export async function startFakeSupabase(port, secretKey, demo) {
   await new Promise((r) => server.listen(port, "127.0.0.1", r));
   /** Makes everyone's codes look this many days older, as if they had stayed away. */
   const age = (days) => { for (const s of sessions.values()) for (const a of s.amr) a.timestamp -= days * 86400; };
-  return { db, age, close: () => { server.close(); server.closeAllConnections(); return db.close(); } };
+  return { db, age, mail, url: `http://127.0.0.1:${port}`, close: () => { server.close(); server.closeAllConnections(); return db.close(); } };
 }

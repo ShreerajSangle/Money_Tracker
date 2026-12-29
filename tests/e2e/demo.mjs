@@ -4,7 +4,7 @@ import { startFakeSupabase } from "./fake-supabase.mjs";
 
 const app = Number(process.env.PORT ?? 3100), api = app + 51200, site = `http://localhost:${app}`;
 const [email, password, code] = ["demo@example.com", "just-a-demo-password", "123456"];
-const fake = await startFakeSupabase(api, "demo-secret", { code, people: [
+const fake = await startFakeSupabase(api, "demo-secret", { code, mail: false, people: [
   { name: "Demo", role: "owner", email, password }, { name: "Ana", role: "member", email: "ana@example.com", password },
 ] });
 

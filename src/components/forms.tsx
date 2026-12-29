@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, type ReactNode } from "react";
+import { useActionState, useId, useRef, type ReactNode } from "react";
 import { choosePassword, confirmAuthenticator, deleteMyAccount, openInvite, signIn, startAuthenticator, verifyCode, type FormState } from "@/app/actions/session";
 
 export function Problem({ children }: { children?: ReactNode }) {
@@ -35,13 +35,14 @@ export function SignInForm() {
 }
 
 export function OpenInviteForm() {
-  const [state, action, busy] = useActionState<FormState, FormData>(openInvite, {});
+  const [state, action, busy] = useActionState<FormState, FormData>(openInvite, {}), kept = useRef("");
   return (
     <form
       action={(form) => {
-        const [type = "", token = ""] = window.location.hash.slice(1).split(".");
-        form.set("type", type);
-        form.set("token", token);
+        const hash = window.location.hash.slice(1) || kept.current, back = new URLSearchParams(hash), access = back.get("access_token");
+        const [type = "", token = ""] = hash.split(".");
+        for (const [name, value] of access ? [["access", access], ["refresh", back.get("refresh_token") ?? ""]] : [["type", type], ["token", token]]) form.set(name, value);
+        if (access) { kept.current = hash; window.history.replaceState(null, "", window.location.pathname); } // so it isn't left in the browser's history
         action(form);
       }}
       className="grid gap-4"

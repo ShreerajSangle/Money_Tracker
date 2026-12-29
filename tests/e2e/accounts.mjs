@@ -155,4 +155,7 @@ await run(100, async (db) => {
   await go(phone, "accounts"); await phone.getByRole("button", { name: "Edit Main account", exact: true }).scrollIntoViewIfNeeded(); await shot(phone, "phone-accounts");
   await go(phone, ""); await shot(phone, "phone-overview", { fullPage: true });
   step("on a phone, the middle button also takes salary and transfers");
-}, { code, people });
+  await go(me, "admin"); await me.getByRole("button", { name: "Send invite" }).waitFor(); await me.getByLabel("Name").fill("Bo"); await me.getByLabel("Email").fill("bo@example.com"); await press(me, "Send invite");
+  await me.getByText("The email couldn’t be sent. Send this link privately.").waitFor(); assert.match(await me.locator("code").innerText(), /\/welcome#invite\.\w+$/);
+  step("past Supabase’s hourly limit, Admin gives the link instead");
+}, { code, people, mail: false });

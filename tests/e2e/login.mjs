@@ -53,11 +53,33 @@ await run(150, async (db, fake) => {
   const makeInvite = async (name) => {
     await owner.goto(`${site}/admin`);
     await owner.getByLabel("Name").fill(name); await owner.getByLabel("Email").fill(`${name.toLowerCase()}@example.com`);
-    await press(owner, "Create invite link");
-    return owner.locator("code").innerText();
+    await press(owner, "Send invite"); await owner.getByText(`Sent to ${name.toLowerCase()}@example.com.`).waitFor();
+    await shot(owner, "admin-sent"); assert.equal(await owner.locator("code").count(), 0, "the link goes to them, not to the owner");
+    return mailed(`${name.toLowerCase()}@example.com`);
+  };
+  /** The link in the one email that person just got. */
+  const mailed = (to) => {
+    assert.equal(fake.mail.length, 1, "one email"); const [m] = fake.mail.splice(0); assert.equal(m.to, to);
+    const link = m.html.match(/href="([^"]+)"/)[1]; assert.equal(new URL(link).searchParams.get("redirect_to"), `${site}/welcome`); return link;
   };
   let ana = await visitor();
   const anaSecret = await join(ana, await makeInvite("Ana"), "purple monkey dishwasher sky");
+  // An address that doesn't exist, and a server that's down: the invite isn't lost.
+  await owner.goto(`${site}/admin`); await owner.getByLabel("Name").fill("Nobody"); await owner.getByLabel("Email").fill("bounce@example.com"); await press(owner, "Send invite");
+  await owner.getByText("The email couldn’t be sent. Send this link privately.").waitFor(); assert.match(await owner.locator("code").innerText(), /\/welcome#invite\.\w+$/); await shot(owner, "admin-not-sent", { fullPage: true });
+  await db.query("delete from auth.users where email = 'bounce@example.com'");
+  // Inviting someone again before they joined sends a newer link, and keeps them.
+  const first = await makeInvite("Cleo"), second = await makeInvite("Cleo"), cleo = await visitor(); assert.notEqual(first, second);
+  assert.equal((await db.query("select count(*)::int n from members where display_name = 'Cleo'")).rows[0].n, 1);
+  await cleo.goto(first); await press(cleo, "Get started"); await cleo.getByText("already used").waitFor();
+  await cleo.goto(second); await cleo.reload(); await press(cleo, "Get started"); await at(cleo, "/set-up");
+  await cleo.goBack(); await at(cleo, "/welcome"); assert.equal(new URL(cleo.url()).hash, "", "the session isn't left in the history"); await cleo.context().close();
+  await db.query("delete from auth.users where email = 'cleo@example.com'");
+  // An emailed link lets in people who are joining, never someone who already has a password.
+  await fetch(`${fake.url}/auth/v1/recover?redirect_to=${encodeURIComponent(`${site}/welcome`)}`, { method: "POST", body: JSON.stringify({ email: "ana@example.com" }) });
+  const sly = await visitor(); await sly.goto(mailed("ana@example.com")); await press(sly, "Get started"); await sly.getByText("already used").waitFor();
+  assert.ok(!(await sly.context().cookies()).some((c) => c.name.startsWith("sb-") && c.value), "and leaves no session behind"); await sly.context().close();
+  step("an invite is emailed to the person, a second one replaces it, and the link shows only when the email fails");
   await owner.goto(`${site}/admin`); await shot(owner, "admin");
   const noAdmin = async (page, who) => {
     await page.goto(`${site}/admin`); await page.getByRole("heading", { name: "There’s nothing here." }).waitFor();
@@ -130,7 +152,7 @@ await run(150, async (db, fake) => {
   step("a removed person is cut off on their next page");
 
   await press(owner, "Let back in");
-  const back = await owner.locator("code").innerText();
+  await owner.getByText("Sent to ana@example.com.").waitFor(); const back = mailed("ana@example.com");
   for (const page of [ana, thief]) { await page.goto(`${site}/set-up`); assert.equal(new URL(page.url()).pathname, "/no-access"); }
   const anaAgain = await visitor();
   await join(anaAgain, back, "entirely new password words");

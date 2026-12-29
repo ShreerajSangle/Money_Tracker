@@ -5,21 +5,22 @@ import { z } from "zod";
 import { requireOwner } from "@/lib/access";
 import { createInvite, removeAccess, resetAccess } from "@/lib/supabase/admin";
 
-export type AdminState = { error?: string; link?: string; name?: string };
+/** `sent` is the address a link was emailed to. `link` is only there when it wasn't, so it can be passed on by hand. */
+export type AdminState = { error?: string; link?: string; sent?: string };
 
 export async function invite(_: AdminState, form: FormData): Promise<AdminState> {
   await requireOwner();
   const input = z.object({ name: z.string().trim().min(1).max(60), email: z.email().max(254) })
     .safeParse({ name: form.get("name"), email: form.get("email") });
   if (!input.success) return { error: "Enter a name and a valid email." };
-  let link: string;
+  let link: string | undefined;
   try {
     link = await createInvite(input.data.email, input.data.name);
   } catch {
     return { error: "Couldn’t create the invite. They may already have one: use Reset access instead." };
   }
   revalidatePath("/admin");
-  return { link, name: input.data.name };
+  return link ? { link } : { sent: input.data.email };
 }
 
 export async function remove(_: AdminState, form: FormData): Promise<AdminState> {
@@ -39,12 +40,12 @@ export async function reset(_: AdminState, form: FormData): Promise<AdminState> 
   const { member } = await requireOwner();
   const id = z.uuid().safeParse(form.get("userId"));
   if (!id.success || id.data === member.user_id) return { error: "Use the recovery script for your own account." };
-  let link: string;
+  let made: Awaited<ReturnType<typeof resetAccess>>;
   try {
-    link = await resetAccess(id.data);
+    made = await resetAccess(id.data);
   } catch {
     return { error: "Couldn’t finish the reset. They stay locked out until it succeeds, so try again." };
   }
   revalidatePath("/admin");
-  return { link };
+  return made.link ? { link: made.link } : { sent: made.email };
 }

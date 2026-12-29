@@ -31,6 +31,14 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 
 Put a [Groq](https://console.groq.com) key in `.env.local` and in Vercel as `GROQ_API_KEY`, and `DEFAULT_MODELS=openai/gpt-oss-120b,openai/gpt-oss-20b`. Then turn on Zero Data Retention under Data Controls in Groq. Each person still has to switch on **Smart entry** in Account. Without a key, everything else works, statements included.
 
+## Invites by email
+
+**Send invite** and **Reset access** in Admin have Supabase email the one-time link straight to the person. There is nothing to set up, as long as **Site URL** in **Authentication > URL Configuration** is the live address.
+
+- The email is Supabase's standard one, from "Supabase Auth". Changing how it looks needs your own sender (custom SMTP).
+- Supabase sends 2 an hour, and [says](https://supabase.com/docs/guides/auth/auth-smtp) it may refuse people outside your Supabase team. When it doesn't send, Admin shows the link for you to pass on.
+- Opening the emailed link uses it up, so an email scanner can too. If someone says it has expired, press **Reset access**.
+
 ## Contact address (optional)
 
 Set `CONTACT_EMAIL` in `.env.local` and in Vercel to show an address on the Contact page. Anyone can see it. Without it, the page tells people to ask whoever invited them.
@@ -51,7 +59,7 @@ To restore, follow "Connect Supabase" steps 1 to 3 for a **new, empty** project,
 pnpm backup:restore "path/to/file.backup"
 ```
 
-It prints your own link to get back in. Supabase never gives out passwords or authenticators, so everyone sets those up again: reset each person's access from Admin and send them the new link. A project that already has people in it is refused.
+It prints your own link to get back in. Supabase never gives out passwords or authenticators, so everyone sets those up again: reset each person's access from Admin, which emails or shows them a new link. A project that already has people in it is refused.
 
 ## Run
 

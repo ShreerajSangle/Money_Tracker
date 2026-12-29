@@ -19,7 +19,7 @@ export default function Page() {
       <p>Other people who use the site can’t open your records, and neither can the site’s owner from inside the app. The owner does run the database and its backups, so you are trusting them as well as the software.</p>
       <h2>Services it relies on</h2>
       <ul>
-        <li><b>Supabase</b> stores the records, receipts, photos and sign-ins.</li>
+        <li><b>Supabase</b> stores the records, receipts, photos and sign-ins, and emails your invite, or a new link if your access is reset.</li>
         <li><b>Vercel</b> runs the site, and handles technical details of each visit, such as your network address.</li>
         <li><b>Have I Been Pwned</b> checks whether a password you choose is in a known leak. It gets five characters of a scrambled form, never the password.</li>
         <li><b>Groq</b>, an outside AI service, only if you turn on Smart entry. It gets text from your photos and PDFs, sometimes the photo itself, and the names and amounts of payments the app can’t sort. Account shows the full list before you turn it on.</li>
