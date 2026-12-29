@@ -27,8 +27,21 @@ export async function storeReceipt(db: Db, person: string, file: FormDataEntryVa
 }
 
 /** The record matters more than the file, so a file that won't delete is only logged. */
-export async function deleteReceipt(db: Db, path: string | null | undefined) {
-  if (!path) return;
-  const { error } = await db.storage.from("receipts").remove([path]);
+export async function deleteReceipts(db: Db, paths: string[]) {
+  if (!paths.length) return;
+  const { error } = await db.storage.from("receipts").remove(paths);
   if (error) console.error("A receipt could not be deleted");
+}
+export const deleteReceipt = (db: Db, path: string | null | undefined) => deleteReceipts(db, path ? [path] : []);
+
+/** Every file in someone's own folder, for when they leave. Throws if any might be left, because nobody could reach it afterwards. */
+export async function deleteAllReceipts(db: Db, person: string) {
+  const folder = db.storage.from("receipts");
+  for (;;) {
+    const { data, error } = await folder.list(person, { limit: 1000 });
+    if (error) throw new Error("Could not list the files");
+    if (!data.length) return;
+    const removed = await folder.remove(data.map((f) => `${person}/${f.name}`));
+    if (removed.error || !removed.data.length) throw new Error("Could not delete the files");
+  }
 }

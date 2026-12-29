@@ -1,16 +1,17 @@
-import type { LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, type LucideIcon } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 type Tone = "plain" | "burgundy" | "midnight" | "umber" | "moss";
 
-export function Card({ title, icon: Icon, tone = "plain", badge, className = "", children }: {
-  title: string; icon: LucideIcon; tone?: Tone; badge?: ReactNode; className?: string; children: ReactNode;
+export function Card({ title, icon: Icon, tone = "plain", badge, className = "", id, children }: {
+  title: string; icon?: LucideIcon; tone?: Tone; badge?: ReactNode; className?: string; id?: string; children: ReactNode;
 }) {
   return (
-    <section className={`card card-${tone} flex flex-col ${className}`}>
+    <section id={id} className={`card card-${tone} flex flex-col ${className}`}>
       <header className="mb-4 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h2 className="flex items-center gap-2.5 text-[1.0625rem] font-medium">
-          <Icon aria-hidden size={19} strokeWidth={1.9} />{title}
+        <h2 className="flex items-center gap-2.5 text-[1.0625rem] font-semibold">
+          {Icon && <Icon aria-hidden size={19} strokeWidth={1.9} />}{title}
         </h2>
         {badge}
       </header>
@@ -32,4 +33,19 @@ export function Empty({ title, children, action }: { title: string; children?: R
       {action && <div className="mt-3">{action}</div>}
     </div>
   );
+}
+
+/** Something worth having, but not worth showing first. Opens without scripts. */
+export function Fold({ title, hint, className = "", children }: { title: string; hint?: ReactNode; className?: string; children: ReactNode }) {
+  return (
+    <details className={`fold ${className}`}>
+      <summary><span className="min-w-0"><span className="font-semibold">{title}</span>{hint && <span className="small block text-soft">{hint}</span>}</span><ChevronDown aria-hidden size={18} className="fold-mark shrink-0" /></summary>
+      {children}
+    </details>
+  );
+}
+
+/** Where a card carries on. */
+export function More({ href, children }: { href: string; children: ReactNode }) {
+  return <Link href={href} className="more">{children}<ChevronRight aria-hidden size={16} /></Link>;
 }

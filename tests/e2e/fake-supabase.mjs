@@ -60,8 +60,8 @@ export async function startFakeSupabase(port, secretKey, demo) {
       await tx.exec(`set local role ${admin ? "service_role" : claims ? "authenticated" : "anon"}`);
       if (name.startsWith("rpc/")) {
         const keys = Object.keys(body ?? {});
-        await tx.query(`select public.${name.slice(4)}(${keys.map((k, i) => `${k} => $${i + 1}`).join(",")})`, Object.values(body ?? {}));
-        return { status: 204 };
+        const { rows } = await tx.query(`select to_jsonb(public.${name.slice(4)}(${keys.map((k, i) => `${k} => $${i + 1}`).join(",")})) as said`, Object.values(body ?? {}));
+        return rows[0]?.said === null ? { status: 204 } : { status: 200, body: rows[0].said };
       }
       const params = [], where = [];
       const operators = { eq: "=", neq: "<>", gte: ">=", lte: "<=", ilike: "ilike" };
@@ -75,6 +75,7 @@ export async function startFakeSupabase(port, secretKey, demo) {
       }
       const filter = where.length ? ` where ${where.join(" and ")}` : "";
       const cols = url.searchParams.get("select") ?? "*";
+      if (req.method === "HEAD") return { status: 200, range: `*/${(await tx.query(`select count(*)::int as n from ${name}${filter}`, params)).rows[0].n}` };
       if (req.method === "GET") {
         const order = (url.searchParams.get("order") ?? "").split(",").filter(Boolean).map((o) => o.split(".").join(" ")).join(", ");
         const page = `limit ${Math.min(1000, Number(url.searchParams.get("limit") ?? 1000))} offset ${Number(url.searchParams.get("offset") ?? 0)}`;
@@ -108,8 +109,12 @@ export async function startFakeSupabase(port, secretKey, demo) {
       await tx.query("select set_config('request.jwt.claims', $1, true)", [claims ? JSON.stringify(claims) : ""]);
       await tx.exec(`set local role ${admin ? "service_role" : claims ? "authenticated" : "anon"}`);
       const [bucket, ...rest] = path.split("/"), name = decodeURIComponent(rest.join("/"));
+      if (req.method === "POST" && bucket === "list") {
+        const { prefix, limit, offset } = JSON.parse(raw);
+        return { status: 200, body: (await tx.query("select substr(name, length($2) + 2) as name from storage.objects where bucket_id = $1 and starts_with(name, $2 || '/') order by name limit $3 offset $4", [name, prefix, limit, offset])).rows };
+      }
       if (req.method === "POST") { await tx.query("insert into storage.objects (bucket_id, name, content, mime) values ($1, $2, $3, $4)", [bucket, name, raw, req.headers["content-type"]]); return { status: 200, body: { Key: path, Id: randomUUID() } }; }
-      if (req.method === "DELETE") { await tx.query("delete from storage.objects where bucket_id = $1 and name = any($2)", [bucket, JSON.parse(raw).prefixes]); return { status: 200, body: [] }; }
+      if (req.method === "DELETE") { return { status: 200, body: (await tx.query("delete from storage.objects where bucket_id = $1 and name = any($2) returning name", [bucket, JSON.parse(raw).prefixes])).rows }; }
       const { rows: [file] } = await tx.query("select content, mime from storage.objects where bucket_id = $1 and name = $2", [bucket, name]);
       return file ? { status: 200, file } : { status: 404, body: { statusCode: "404", error: "not_found", message: "not found" } };
     }).catch((e) => ({ status: 403, body: { statusCode: "403", error: "Unauthorized", message: e.message } }));
@@ -125,7 +130,7 @@ export async function startFakeSupabase(port, secretKey, demo) {
     }
     if (path === "/token") {
       const s = [...sessions.values()].find((x) => x.refresh === body.refresh_token);
-      return s && !users.get(s.user).banned ? { status: 200, body: issue(s) } : fail(400, "refresh_token_not_found");
+      return s && users.has(s.user) && !users.get(s.user).banned ? { status: 200, body: issue(s) } : fail(400, "refresh_token_not_found");
     }
     if (path === "/verify") {
       const link = links.get(body.token_hash);
@@ -196,9 +201,11 @@ export async function startFakeSupabase(port, secretKey, demo) {
     try { out = files ? await storage(req, url.pathname.replace("/storage/v1/object/", ""), raw, claims, admin) : url.pathname.startsWith("/rest/") ? await rest(req, url, body, claims, admin) : await auth(req, url.pathname.replace("/auth/v1", ""), url, body, claims, admin); }
     catch (e) { console.error("fake supabase:", req.method, url.pathname, e); out = fail(500, "fake_crashed"); }
     if (out.file) { res.writeHead(200, { "content-type": out.file.mime }); return res.end(out.file.content); }
-    res.writeHead(out.status, { "content-type": "application/json", "x-supabase-api-version": "2024-01-01" });
+    res.writeHead(out.status, { "content-type": "application/json", ...(out.range && { "content-range": out.range }), "x-supabase-api-version": "2024-01-01" });
     res.end(out.body === undefined ? undefined : JSON.stringify(out.body));
   });
   await new Promise((r) => server.listen(port, "127.0.0.1", r));
-  return { db, close: () => { server.close(); server.closeAllConnections(); return db.close(); } };
+  /** Makes everyone's codes look this many days older, as if they had stayed away. */
+  const age = (days) => { for (const s of sessions.values()) for (const a of s.amr) a.timestamp -= days * 86400; };
+  return { db, age, close: () => { server.close(); server.closeAllConnections(); return db.close(); } };
 }

@@ -1,5 +1,6 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { SESSION_DAYS } from "@/lib/session-rules";
 import { as, cleared, freshDatabase, joining, moneySeed, nowSeconds, type Session } from "./harness";
 
 const owner = "00000000-0000-4000-8000-000000000001";
@@ -55,6 +56,15 @@ describe("reading", () => {
       expect(await count({ sub: ana, aal: "aal1", mfaAt: nowSeconds() }, table), table).toBe(0);
       expect(await count({ sub: ana, aal: "aal2" }, table), table).toBe(0);
     }
+  });
+
+  it("keeps a code good for 30 days, and shows nothing after that", async () => {
+    await db.exec("update members set access_reset_at = now() - interval '90 days'");
+    for (const table of [...moneyTables, ...views]) {
+      expect(await count(cleared(ana, -(SESSION_DAYS - 1) * 86400), table), table).toBeGreaterThan(0);
+      expect(await count(cleared(ana, -(SESSION_DAYS + 1) * 86400), table), table).toBe(0);
+    }
+    await expect(as(db, cleared(ana, -(SESSION_DAYS + 1) * 86400), "insert into categories (name) values ('X')")).rejects.toThrow(/row-level security/);
   });
 
   it("refuses signed-out visitors everywhere", async () => {
@@ -385,6 +395,50 @@ describe("membership", () => {
   });
 });
 
+describe("many at once", () => {
+  const draftOf = (who: string) => `8${who.slice(1)}`;
+  const uploadOf = async (who: string) => (await db.query<{ id: string }>("select id from uploads where user_id = $1", [who])).rows[0].id;
+  const release = async (session: Session, files: string[]) => (await as<{ said: string[] }>(db, session, "select release_files($1) as said", [files])).rows[0].said;
+
+  it("changes only what each entry names, and only the person’s own waiting drafts", async () => {
+    const change = (session: Session, changes: object[], asking = false) => as<{ n: number }>(db, session, "select change_drafts($1, $2) as n", [JSON.stringify(changes), asking]).then((r) => r.rows[0].n);
+    expect(await change(cleared(ana), [{ id: draftOf(ana), dismissed: ["day"] }, { id: draftOf(ben), dismissed: ["day"] }])).toBe(1);
+    const { rows } = await db.query<{ user_id: string; dismissed: string[]; entry: object }>("select user_id, dismissed, entry from drafts order by user_id");
+    expect(rows.map((r) => r.dismissed)).toEqual([[], ["day"], []]);
+    expect(rows.every((r) => (r.entry as { label: string }).label === "Shop")).toBe(true);
+    expect(await change(cleared(owner), [{ id: draftOf(owner), discard: true }, { id: draftOf(ben), discard: true }])).toBe(1);
+    expect((await db.query("select user_id from drafts where status = 'dismissed' and decided_at is not null")).rows).toEqual([{ user_id: owner }]);
+    // An answer that arrives late never overwrites what someone has settled themselves.
+    expect(await change(cleared(ana), [{ id: draftOf(ana), entry: { label: "Late" } }], true)).toBe(0);
+    await db.query("update drafts set status = 'dismissed', decided_at = now() where user_id = $1", [ben]);
+    expect(await change(cleared(ben), [{ id: draftOf(ben), entry: { label: "Late" } }])).toBe(0);
+    expect(await change({ sub: ana, aal: "aal1" }, [{ id: draftOf(ana), entry: { label: "X" } }])).toBe(0);
+    await expect(as(db, null, "select change_drafts('[]')")).rejects.toThrow(/permission denied/);
+  });
+
+  it("lets go of a photo only when nothing waiting and no payment needs it", async () => {
+    const mine = await uploadOf(ana), theirs = await uploadOf(ben);
+    await db.exec("update uploads set path = user_id || '/shop.jpg'");
+    expect(await release(cleared(ana), [mine, theirs])).toEqual([]); // still waiting for review
+    await db.exec("update drafts set status = 'dismissed', decided_at = now()");
+    expect(await release(cleared(ana), [mine, theirs])).toEqual([`${ana}/shop.jpg`]);
+    expect(await release(cleared(ana), [mine])).toEqual([]); // once
+    await db.query("update transactions set receipt_path = user_id || '/shop.jpg' where user_id = $1 and label = 'Coffee'", [ben]);
+    expect(await release(cleared(ben), [theirs])).toEqual([]); // the payment keeps the file, and the upload no longer points at it
+    expect((await db.query("select 1 from uploads where path is not null and user_id in ($1, $2)", [ana, ben])).rows).toEqual([]);
+    await expect(as(db, null, "select release_files('{}')")).rejects.toThrow(/permission denied/);
+  });
+
+  it("counts payments refiled after approving, for one person", async () => {
+    const refiled = async (who: string) => (await as<{ n: number }>(db, cleared(who), "select refiled_payments() as n")).rows[0].n;
+    await db.exec(`update drafts d set status = 'added', decided_at = now(), guess = '{}', payment_id = t.id, entry = jsonb_build_object('kind', 'spending', 'category', t.category_id, 'parts', null)
+      from transactions t where t.user_id = d.user_id and t.label = 'Coffee'`);
+    expect(await refiled(ana)).toBe(0);
+    await db.exec(`update transactions t set category_id = c.id from categories c where c.user_id = t.user_id and c.name = 'Fun' and t.label = 'Coffee' and t.user_id = '${ana}'`);
+    expect([await refiled(ana), await refiled(ben)]).toEqual([1, 0]);
+  });
+});
+
 describe("activity log", () => {
   it("accepts only the listed activities, from cleared people", async () => {
     await as(db, cleared(ana), "select log_activity('signed_in')");
@@ -400,4 +454,16 @@ describe("activity log", () => {
 it("protects every table in the public schema", async () => {
   const { rows } = await db.query("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity");
   expect(rows).toEqual([]);
+});
+
+describe("deleting an account", () => {
+  it("takes every record of that person and nothing of anyone else’s", async () => {
+    const left = async (who: string) => Object.fromEntries(await Promise.all([...moneyTables, "members", "activity_log"].map(async (t) => [t, (await db.query<{ n: number }>(`select count(*)::int n from ${t} where user_id = '${who}'`)).rows[0].n])));
+    await db.exec(`insert into activity_log (user_id, kind) values ('${ana}', 'signed_in'), ('${ben}', 'signed_in')`);
+    const before = await left(ben);
+    expect(Object.values<number>(await left(ana)).every((n) => n > 0)).toBe(true); // so an empty table can’t pass for a deleted one
+    await db.exec(`delete from auth.users where id = '${ana}'`);
+    expect(new Set(Object.values(await left(ana)))).toEqual(new Set([0]));
+    expect(await left(ben)).toEqual(before);
+  });
 });

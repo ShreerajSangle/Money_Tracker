@@ -1,8 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { ACTIVE_COOKIE, IDLE_SECONDS, mfaAt, type Claims } from "@/lib/session-rules";
+import { codeExpired, mfaAt, type Claims } from "@/lib/session-rules";
 
-const open = ["/sign-in", "/welcome"];
+const open = ["/sign-in", "/welcome", "/tour", "/privacy", "/terms", "/cookies", "/delete-data", "/contact"];
 const beforeMfa = ["/verify", "/set-up", "/no-access"];
 const under = (path: string, list: string[]) => list.some((p) => path === p || path.startsWith(`${p}/`));
 const secure = process.env.NODE_ENV === "production";
@@ -47,7 +47,16 @@ export async function proxy(request: NextRequest) {
     },
   });
   const { data } = await supabase.auth.getClaims();
-  const claims = (data?.claims ?? null) as Claims | null;
+  let claims = (data?.claims ?? null) as Claims | null;
+  if (claims && codeExpired(claims)) {
+    // Only this device. The cookies go even if Supabase can't be reached.
+    await supabase.auth.signOut({ scope: "local" });
+    for (const { name } of request.cookies.getAll().filter((c) => c.name.startsWith("sb-"))) {
+      request.cookies.delete(name);
+      refreshed.push({ name, value: "", options: { path: "/", maxAge: 0 } });
+    }
+    claims = null;
+  }
 
   const finish = (response: NextResponse) => {
     for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
@@ -62,23 +71,18 @@ export async function proxy(request: NextRequest) {
   };
 
   const cleared = claims !== null && mfaAt(claims) !== null;
-  const active = request.cookies.has(ACTIVE_COOKIE);
   if (!under(path, open)) {
-    if (!claims) return go("/sign-in");
-    if (!under(path, beforeMfa) && !(cleared && active)) return go("/verify", path);
+    if (!claims && path !== "/") return go("/sign-in");
+    if (claims && !under(path, beforeMfa) && !cleared) return go("/verify", path);
   }
 
   const headers = new Headers(request.headers);
   headers.set("Content-Security-Policy", policy); // Next.js reads the nonce from here
-  const response = finish(NextResponse.next({ request: { headers } }));
-
-  // Real visits keep the session awake. Background prefetches do not.
-  if (cleared && active && !request.headers.has("next-router-prefetch") && request.headers.get("purpose") !== "prefetch") {
-    response.cookies.set(ACTIVE_COOKIE, "1", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: IDLE_SECONDS });
-  }
-  return response;
+  // The front page belongs to visitors until they sign in. The address stays the same.
+  if (!claims && path === "/") return finish(NextResponse.rewrite(new URL("/tour", request.url), { request: { headers } }));
+  return finish(NextResponse.next({ request: { headers } }));
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|manifest.webmanifest).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|icon-\\d+.png|apple-icon.png|manifest.webmanifest|robots.txt).*)"],
 };

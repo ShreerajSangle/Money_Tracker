@@ -10,17 +10,22 @@ export type Upload = { id: string; name: string; path: string | null; status: "w
 export const markOf = (uploads: Upload[], asking: number) => [...uploads.map((u) => `${u.id} ${u.status === "failed"} ${u.problem ?? ""}`), asking].join("|");
 export const uploadColumns = "id, name, path, status, problem, tries, tried_at, created_at";
 
-/** Confirmed payments and people's own lists, for telling whether something looks wrong. `days` widens it to older dates. */
-export const knownFor = cache(async (m: Money, from: Day | null = null): Promise<Known> => {
-  const since = addDays(m.today, -70), older = from && from < since;
-  const [early, taken] = await Promise.all([
-    older ? allRows<Movement>((a, b) => m.db.from("transactions").select(movementColumns).gte("occurred_on", addDays(from, -4)).order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)) : null,
-    allRows<{ payment_id: string | null }>((a, b) => m.db.from("drafts").select("payment_id").eq("source", "statement").neq("status", "pending").order("id").range(a, b)),
+const fromStatements = cache(async (m: Money) => {
+  const taken = await allRows<{ payment_id: string | null }>((a, b) => m.db.from("drafts").select("payment_id").eq("source", "statement").neq("status", "pending").order("id").range(a, b));
+  return new Set(taken.flatMap((t) => t.payment_id ?? []));
+});
+
+/** Confirmed payments and people's own lists, for telling whether something looks wrong. An older `from` widens it to older dates. */
+export const knownFor = (m: Money, from: Day | null = null) => loadKnown(m, from && from < addDays(m.today, -70) ? from : null);
+const loadKnown = cache(async (m: Money, from: Day | null): Promise<Known> => {
+  const [early, fromStatement] = await Promise.all([
+    from ? allRows<Movement>((a, b) => m.db.from("transactions").select(movementColumns).gte("occurred_on", addDays(from, -4)).order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)) : null,
+    fromStatements(m),
   ]);
   const payments = early ?? m.recent, lent = new Map<string, number>();
   for (const t of payments) if (t.kind === "lent" && t.shared_id) lent.set(t.shared_id, -t.delta_cents);
   return {
-    today: m.today, openedOn: m.openedOn, currency: m.settings.currency, money: m.money, payments, lent, fromStatement: new Set(taken.flatMap((t) => t.payment_id ?? [])),
+    today: m.today, openedOn: m.openedOn, currency: m.settings.currency, money: m.money, payments, lent, fromStatement,
     budgets: m.budgets, savings: m.savings, bills: m.bills, owed: m.owed,
   };
 });
@@ -46,4 +51,8 @@ export const loadReview = cache(async (m: Money) => {
 });
 
 /** How many entries are waiting for a yes. They count nowhere else. */
-export const toReview = async (m: Money) => (await allRows<{ id: string }>((a, b) => m.db.from("drafts").select("id").eq("status", "pending").neq("source", "typed").order("id").range(a, b))).length;
+export async function toReview(db: Money["db"]) {
+  const { count, error } = await db.from("drafts").select("id", { count: "exact", head: true }).eq("status", "pending").neq("source", "typed");
+  if (error) throw new Error("Could not load your records");
+  return count ?? 0;
+}

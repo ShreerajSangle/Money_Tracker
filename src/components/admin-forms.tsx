@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
 import { invite, remove, reset, type AdminState } from "@/app/actions/admin";
+import { Confirm } from "./action-form";
 import { Field, Problem } from "./forms";
 
 function OneTimeLink({ link }: { link: string }) {
@@ -33,22 +34,17 @@ export function InviteForm() {
 export function MemberActions({ userId, name, removed }: { userId: string; name: string; removed: boolean }) {
   const [removeState, removeAction, removing] = useActionState<AdminState, FormData>(remove, {});
   const [resetState, resetAction, resetting] = useActionState<AdminState, FormData>(reset, {});
-  const ask = (text: string) => (e: React.FormEvent) => { if (!window.confirm(text)) e.preventDefault(); };
+  const [asking, setAsking] = useState<"reset" | "remove" | null>(null);
+  const run = () => { const data = new FormData(); data.set("userId", userId); startTransition(() => (asking === "remove" ? removeAction : resetAction)(data)); };
   const error = removeState.error ?? resetState.error;
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap gap-2">
-        <form action={resetAction} onSubmit={ask(`Reset ${name}? This signs them out and clears their authenticators. They keep their records.`)}>
-          <input type="hidden" name="userId" value={userId} />
-          <button className="button button-quiet" disabled={resetting}>{removed ? "Let back in" : "Reset access"}</button>
-        </form>
-        {!removed && (
-          <form action={removeAction} onSubmit={ask(`Remove ${name}? They lose access immediately. Their records are kept.`)}>
-            <input type="hidden" name="userId" value={userId} />
-            <button className="button button-quiet text-alert" disabled={removing}>Remove</button>
-          </form>
-        )}
+        <button type="button" className="button button-quiet" disabled={resetting} onClick={() => setAsking("reset")}>{removed ? "Let back in" : "Reset access"}</button>
+        {!removed && <button type="button" className="button button-quiet text-alert" disabled={removing} onClick={() => setAsking("remove")}>Remove</button>}
       </div>
+      {asking && <Confirm yes={asking === "remove" ? "Remove them" : removed ? "Let them in" : "Reset it"} onYes={run} onClose={() => setAsking(null)}
+        text={asking === "remove" ? `Remove ${name}? They lose access immediately. Their records are kept.` : `${removed ? "Let" : "Reset"} ${name}${removed ? " back in" : ""}? This signs them out and clears their authenticators. They keep their records.`} />}
       {error && <Problem>{error}</Problem>}
       {resetState.link && <OneTimeLink key={resetState.link} link={resetState.link} />}
     </div>

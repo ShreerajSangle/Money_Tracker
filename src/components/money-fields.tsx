@@ -155,11 +155,11 @@ export function AddAny({ savings, photos, ...add }: AddDetails & { savings: Acco
   );
 }
 
-/** "coffee 4.50", with a budget to file it under. */
+/** "coffee 4.50", with a budget to file it under. The short one shows the budgets once there is something to file. */
 export function QuickAdd({ choices, today, since, lastPeople, compact = false }: AddDetails & { compact?: boolean }) {
   const [text, setText] = useState("");
   return (
-    <ActionForm action={addSpending} submit={<><Plus aria-hidden size={18} />Add spending</>} className="grid gap-3">
+    <ActionForm action={addSpending} submit={<><Plus aria-hidden size={18} />Add spending</>} className={compact ? "quick-add" : "grid gap-3"}>
       <Field label="What did you buy?" name="text" placeholder="Like coffee 4.50" maxLength={140} autoComplete="off" enterKeyHint="done" onChange={(e) => setText(e.target.value)} required />
       {choices.length > 0 && (
         <fieldset>
@@ -221,20 +221,20 @@ export function Stepper({ table, id, name, cents, per, step = 500 }: { table: "c
 export function PayTick({ kind, id, due, name, cents }: { kind: "bill" | "debt"; id: string; due: string; name: string; cents: number }) {
   const { money } = useMoney();
   return (
-    <ActionForm action={kind === "bill" ? payBill : payDebt} hidden={{ id, due }} className="contents" buttonClass="tick" buttonLabel={`Mark ${name}, ${money(cents)}, as paid`}
+    <ActionForm action={kind === "bill" ? payBill : payDebt} hidden={{ id, due }} className="contents" said={`${name} is paid.`} buttonClass="tick" buttonLabel={`Mark ${name}, ${money(cents)}, as paid`}
       submit={<span><Check aria-hidden size={16} strokeWidth={3} /></span>} />
   );
 }
 
 export function RemoveMovement({ id, label, ask, children }: { id: string; label: string; ask?: string; children?: ReactNode }) {
-  return <ActionForm action={removeMovement} hidden={{ id }} ask={ask} className="contents" buttonClass="icon-button" buttonLabel={label} submit={children ?? <Trash2 aria-hidden size={17} />} />;
+  return <ActionForm action={removeMovement} hidden={{ id }} ask={ask} yes="Delete" said={ask ? "Deleted." : "Undone."} className="contents" buttonClass="icon-button" buttonLabel={label} submit={children ?? <Trash2 aria-hidden size={17} />} />;
 }
 
 export function EditSheet({ title, name, children, remove }: { title: string; name: string; children: ReactNode; remove?: { table: "categories" | "bills" | "goals" | "debts" | "savings"; id: string; ask: string } }) {
   return (
     <Sheet title={title} trigger={<Pencil aria-hidden size={16} />} className="icon-button" label={`Edit ${name}`}>
       {children}
-      {remove && <ActionForm action={removeItem} hidden={{ table: remove.table, id: remove.id }} ask={remove.ask} className="mt-3 grid gap-2" submit={`Delete ${name}`} busy="Deleting…" buttonClass="button button-quiet text-alert" />}
+      {remove && <ActionForm action={removeItem} hidden={{ table: remove.table, id: remove.id }} ask={remove.ask} yes="Delete" said={`${name} is deleted.`} className="mt-3 grid gap-2" submit={`Delete ${name}`} busy="Deleting…" buttonClass="button button-quiet text-alert" />}
     </Sheet>
   );
 }

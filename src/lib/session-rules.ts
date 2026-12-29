@@ -1,8 +1,8 @@
 /** Decisions about sessions, kept free of any framework so they can be tested directly. */
 
-export const IDLE_SECONDS = 15 * 60;
+/** How long a code keeps someone signed in. private.passed_mfa_since in the database holds the same limit. */
+export const SESSION_DAYS = 30;
 export const FRESH_CODE_SECONDS = 5 * 60;
-export const ACTIVE_COOKIE = "mt_active";
 
 export type Claims = { sub: string; aal?: unknown; amr?: unknown };
 export type Member = {
@@ -12,7 +12,7 @@ export type Member = {
   status: "invited" | "active" | "removed";
   access_reset_at: string;
 };
-export type Step = "sign-in" | "no-access" | "set-up" | "verify" | "ok";
+export type Step = "sign-in" | "no-access" | "set-up" | "verify" | "expired" | "ok";
 
 function lastTime(claims: Claims, methods: string[]): number | null {
   if (!Array.isArray(claims.amr)) return null;
@@ -29,8 +29,14 @@ export const mfaAt = (claims: Claims) => (claims.aal === "aal2" ? lastTime(claim
 /** When this session was opened from an invite or reset link, in seconds, or null. */
 export const linkOpenedAt = (claims: Claims) => lastTime(claims, ["otp", "invite", "recovery"]);
 
+/** True once the last code is too old. Signing in then takes the password and a new code. */
+export function codeExpired(claims: Claims, now = Date.now()) {
+  const at = mfaAt(claims);
+  return at !== null && now / 1000 - at > SESSION_DAYS * 86400;
+}
+
 /** What this person has to do next. The database enforces the same rules independently. */
-export function nextStep(claims: Claims | null, member: Member | null, recentlyActive: boolean): Step {
+export function nextStep(claims: Claims | null, member: Member | null): Step {
   if (!claims) return "sign-in";
   if (!member || member.status === "removed") return "no-access";
   const resetAt = Math.floor(Date.parse(member.access_reset_at) / 1000);
@@ -38,7 +44,7 @@ export function nextStep(claims: Claims | null, member: Member | null, recentlyA
   if (member.status === "invited") return (linkOpenedAt(claims) ?? 0) >= resetAt ? "set-up" : "no-access";
   const at = mfaAt(claims);
   if (at === null || at < resetAt) return "verify";
-  return recentlyActive ? "ok" : "verify";
+  return codeExpired(claims) ? "expired" : "ok";
 }
 
 export function hasFreshCode(claims: Claims, now = Date.now()) {
@@ -46,7 +52,7 @@ export function hasFreshCode(claims: Claims, now = Date.now()) {
   return at !== null && now / 1000 - at <= FRESH_CODE_SECONDS;
 }
 
-const places = ["/", "/spending", "/budgets", "/bills", "/goals", "/debts", "/reports", "/account", "/admin", "/start"];
+const places = ["/", "/spending", "/budgets", "/bills", "/goals", "/debts", "/accounts", "/reports", "/account", "/account/delete", "/admin", "/start"];
 
 /** Only ever returns one of our own pages, so a link cannot send someone elsewhere after login. */
 export function safeNext(value: unknown) {

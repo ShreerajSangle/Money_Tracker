@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasFreshCode, mfaAt, nextStep, safeNext, type Member } from "@/lib/session-rules";
+import { codeExpired, hasFreshCode, mfaAt, nextStep, safeNext, SESSION_DAYS, type Member } from "@/lib/session-rules";
 
 const now = Math.floor(Date.now() / 1000);
 const member = (over: Partial<Member> = {}): Member => ({
@@ -9,23 +9,37 @@ const member = (over: Partial<Member> = {}): Member => ({
 const full = (at = now) => ({ sub: "a", aal: "aal2", amr: [{ method: "password", timestamp: now }, { method: "totp", timestamp: at }] });
 
 describe("nextStep", () => {
-  it("lets in only an active member with a code and recent activity", () => {
-    expect(nextStep(full(), member(), true)).toBe("ok");
-    expect(nextStep(full(), member(), false)).toBe("verify");
-    expect(nextStep({ sub: "a", aal: "aal1" }, member(), true)).toBe("verify");
-    expect(nextStep(full(now - 7200), member(), true)).toBe("verify");
-    expect(nextStep(null, null, true)).toBe("sign-in");
-    expect(nextStep(full(), null, true)).toBe("no-access");
-    expect(nextStep(full(), member({ status: "removed" }), true)).toBe("no-access");
+  it("lets in an active member for as long as their code lasts", () => {
+    expect(nextStep(full(), member())).toBe("ok");
+    expect(nextStep({ sub: "a", aal: "aal1" }, member())).toBe("verify");
+    expect(nextStep(null, null)).toBe("sign-in");
+    expect(nextStep(full(), null)).toBe("no-access");
+    expect(nextStep(full(), member({ status: "removed" }))).toBe("no-access");
+  });
+
+  it("never asks again on a refresh, a new page or the next morning", () => {
+    const long = member({ access_reset_at: new Date((now - 90 * 86400) * 1000).toISOString() });
+    for (const days of [0, 1, 7, 29]) expect(nextStep(full(now - days * 86400), long), `${days} days`).toBe("ok");
+  });
+
+  it("ends the session once the code is older than the limit", () => {
+    const long = member({ access_reset_at: new Date((now - 90 * 86400) * 1000).toISOString() });
+    expect(nextStep(full(now - SESSION_DAYS * 86400 - 60), long)).toBe("expired");
+    expect(codeExpired(full(now - SESSION_DAYS * 86400 + 60))).toBe(false);
+    expect(codeExpired({ sub: "a", aal: "aal1" })).toBe(false);
+  });
+
+  it("asks for a new code after signing out everywhere", () => {
+    expect(nextStep(full(now - 7200), member())).toBe("verify");
   });
 
   it("lets people join only from a link opened since the last reset", () => {
     const from = (method: string, timestamp: number) => ({ sub: "a", aal: "aal1", amr: [{ method, timestamp }] });
     const invited = member({ status: "invited" });
-    expect(nextStep(from("otp", now), invited, false)).toBe("set-up");
-    expect(nextStep(from("otp", now - 7200), invited, false)).toBe("no-access");
-    expect(nextStep(from("password", now), invited, false)).toBe("no-access");
-    expect(nextStep(full(), invited, true)).toBe("no-access");
+    expect(nextStep(from("otp", now), invited)).toBe("set-up");
+    expect(nextStep(from("otp", now - 7200), invited)).toBe("no-access");
+    expect(nextStep(from("password", now), invited)).toBe("no-access");
+    expect(nextStep(full(), invited)).toBe("no-access");
   });
 });
 

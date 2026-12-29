@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/access";
+import type { userClient } from "@/lib/supabase/server";
 import { addDays, addMonths, daysBetween, monthStart, paydayAfter, paydaysBetween, todayIn, weekStart, yearStart, type Day, type PaySchedule } from "./dates";
 import { moneyIn, type Currency } from "./format";
 import { fullWeeks, type Spend } from "./habits";
@@ -44,6 +45,19 @@ type DebtRow = { id: string; name: string; icon: string; color: string; borrowed
 export const spendsOf = (t: Pick<Movement, "occurred_on" | "delta_cents" | "label" | "category_id" | "parts">, known: Set<string>): Spend[] =>
   (t.parts ?? [{ category_id: t.category_id, cents: -t.delta_cents }]).map((p) => ({ day: t.occurred_on, cents: p.cents, label: t.label, categoryId: p.category_id && known.has(p.category_id) ? p.category_id : null }));
 
+type Db = Awaited<ReturnType<typeof userClient>>;
+/** What the menu and every screen both need, read once per request however many ask. Settings are null until setup is done. */
+export const loadBasics = cache(async (db: Db) => {
+  const [settings, opening, categories, savings] = await Promise.all([
+    db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, pay_since, typical_pay_cents, cushion_cents, time_zone, currency, smart_since").maybeSingle(),
+    db.from("transactions").select("occurred_on").eq("kind", "opening").maybeSingle(),
+    allRows<CategoryRow>((a, b) => db.from("categories").select("id, name, icon, color, limit_cents, period").order("position").order("created_at").range(a, b)),
+    allRows<{ id: string; name: string; start_cents: number; created_at: string }>((a, b) => db.from("savings").select("id, name, start_cents, created_at").order("created_at").range(a, b)),
+  ]);
+  if (settings.error || opening.error) throw new Error("Could not load your records");
+  return { settings: opening.data ? settings.data as Settings | null : null, openedOn: (opening.data?.occurred_on ?? null) as Day | null, categories, savings };
+});
+
 /** Everything the screens share, worked out once per request so they can't disagree. */
 export const loadMoney = cache(async (from: string) => {
   const { db, member } = await requireMember(from);
@@ -51,11 +65,9 @@ export const loadMoney = cache(async (from: string) => {
   const since = addDays(todayIn("UTC"), -71);
   // From the start of this year, or last month if that was the year before.
   const monthsFrom = [yearStart(addDays(since, 70)), addMonths(monthStart(addDays(since, 70)), -1)].sort()[0];
-  const [settingsReply, openingReply, balanceReply, categories, bills, goals, debts, totals, moves, recent, months, savingsRows, savingsTotals, owed] = await Promise.all([
-    db.from("settings").select("payday_weekday, pay_cadence, pay_anchor, pay_since, typical_pay_cents, cushion_cents, time_zone, currency, smart_since").maybeSingle(),
-    db.from("transactions").select("occurred_on").eq("kind", "opening").maybeSingle(),
+  const [{ settings, openedOn, categories, savings: savingsRows }, balanceReply, bills, goals, debts, totals, moves, recent, months, savingsTotals, owed] = await Promise.all([
+    loadBasics(db),
     db.from("bank_balance").select("balance_cents").maybeSingle(),
-    allRows<CategoryRow>((a, b) => db.from("categories").select("id, name, icon, color, limit_cents, period").order("position").order("created_at").range(a, b)),
     allRows<BillRow>((a, b) => db.from("bills").select("id, name, icon, color, amount_cents, cadence, first_due, savings_id, total_cents, people, pays_all").order("created_at").range(a, b)),
     allRows<GoalRow>((a, b) => db.from("goals").select("id, name, icon, color, target_cents, already_saved_cents, weekly_cents").order("created_at").range(a, b)),
     allRows<DebtRow>((a, b) => db.from("debts").select("id, name, icon, color, borrowed_cents, start_cents, yearly_rate, payment_cents, cadence, first_due").order("created_at").range(a, b)),
@@ -63,18 +75,15 @@ export const loadMoney = cache(async (from: string) => {
     allRows<{ from_category: string; to_category: string; amount_cents: number; period_start: Day }>((a, b) => db.from("budget_moves").select("from_category, to_category, amount_cents, period_start").gte("period_start", monthsFrom).order("id").range(a, b)),
     allRows<Movement>((a, b) => db.from("transactions").select(movementColumns).gte("occurred_on", since).order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)),
     allRows<MonthRow>((a, b) => db.from("monthly_totals").select("month, kind, category_id, total_cents").gte("month", monthsFrom).order("month").order("kind").order("category_id").range(a, b)),
-    allRows<{ id: string; name: string; start_cents: number; created_at: string }>((a, b) => db.from("savings").select("id, name, start_cents, created_at").order("created_at").range(a, b)),
     allRows<{ savings_id: string; month: Day; in_cents: number; out_cents: number; earned_cents: number; corrected_cents: number }>((a, b) => db.from("savings_totals").select("savings_id, month, in_cents, out_cents, earned_cents, corrected_cents").order("savings_id").order("month").range(a, b)),
     allRows<{ shared_id: string; label: string; occurred_on: Day; total_cents: number; people: number | null; owed_cents: number }>((a, b) => db.from("owed_to_me").select("shared_id, label, occurred_on, total_cents, people, owed_cents").order("occurred_on").order("shared_id").range(a, b)),
   ]);
-  if (settingsReply.error || openingReply.error || balanceReply.error) throw new Error("Could not load your records");
-  const settings = settingsReply.data as Settings | null;
-  if (!settings || !openingReply.data) redirect("/start");
+  if (balanceReply.error) throw new Error("Could not load your records");
+  if (!settings || !openedOn) redirect("/start");
 
   const weekday = settings.payday_weekday, pay: PaySchedule = { cadence: settings.pay_cadence, anchor: settings.pay_anchor };
   const today = todayIn(settings.time_zone);
   const week = weekStart(today, weekday), nextPayday = paydayAfter(today, pay), month = monthStart(today), year = yearStart(today);
-  const openedOn = openingReply.data.occurred_on as Day;
   const balanceCents = Number(balanceReply.data?.balance_cents ?? 0);
   const linked = new Map(totals.map((t) => [t.linked_id, t]));
 

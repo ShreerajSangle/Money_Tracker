@@ -6,7 +6,8 @@ import { env } from "@/lib/env";
 /**
  * DANGER: this connection bypasses every privacy rule in the database.
  * Everything it is allowed to do is listed in this file. Keep the client private,
- * never add a money table here, and call these only after requireOwner().
+ * never add a money table here, and call these only after requireOwner(),
+ * except the two at the end, which act on the person asking.
  */
 function client() {
   return createClient(env.supabaseUrl, env.secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -63,4 +64,16 @@ export async function resetAccess(userId: string) {
   const { data, error } = await db.auth.admin.generateLink({ type: "recovery", email: found.user!.email! });
   check(error);
   return link("recovery", data.properties!.hashed_token);
+}
+
+/** Whether anyone but the owner can still get in, or is about to. */
+export async function othersHaveAccess() {
+  const { count, error } = await client().from("members").select("user_id", { count: "exact", head: true }).eq("role", "member").neq("status", "removed");
+  check(error);
+  return (count ?? 0) > 0;
+}
+
+/** Deletes a sign-in. The database deletes everything that belongs to it in the same step. Only ever call it with the signed-in person's own id. */
+export async function deleteAccount(userId: string) {
+  check((await client().auth.admin.deleteUser(userId)).error);
 }

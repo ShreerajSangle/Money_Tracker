@@ -46,9 +46,9 @@ function DraftRow({ d, m, lists }: { d: Reviewed; m: Money; lists: Lists }) {
         fix={w.fix?.do === "link" ? linkDraft : w.fix?.do === "merge" ? mergeDraft : fixDraft} hidden={{ id: d.id }} dismiss={dismissWarning} />)}
       <div className="flex flex-wrap items-center gap-1">
         <Sheet title="Check this entry" trigger={<><Pencil aria-hidden size={16} />Edit</>} className="chip" label={`Edit ${e.label}`}>{editor}</Sheet>
-        {d.warnings.length === 0 && <ActionForm action={approve} hidden={{ draft: d.id }} className="contents" buttonClass="chip" buttonLabel={`Approve ${e.label}`} submit={<><Check aria-hidden size={16} />Approve</>} />}
+        {d.warnings.length === 0 && <ActionForm action={approve} hidden={{ draft: d.id }} className="contents" said={`${e.label} is added.`} buttonClass="chip" buttonLabel={`Approve ${e.label}`} submit={<><Check aria-hidden size={16} />Approve</>} />}
         {d.upload_id && <a href={`/receipts/${d.upload_id}`} target="_blank" rel="noreferrer" className="chip" aria-label={`See the file for ${e.label}`}><Photo aria-hidden size={16} />See file</a>}
-        <ActionForm action={fixDraft} hidden={{ id: d.id, do: "discard" }} ask={`Discard ${e.label}? It won’t be recorded.`} className="contents" buttonClass="chip" buttonLabel={`Discard ${e.label}`} submit={<><X aria-hidden size={16} />Discard</>} />
+        <ActionForm action={fixDraft} hidden={{ id: d.id, do: "discard" }} ask={`Discard ${e.label}? It won’t be recorded.`} yes="Discard" said="Discarded." className="contents" buttonClass="chip" buttonLabel={`Discard ${e.label}`} submit={<><X aria-hidden size={16} />Discard</>} />
       </div>
       {e.items && (
         <details className="small">
@@ -69,7 +69,7 @@ export function WarningLine({ w, editor, fix, dismiss, hidden, name, ask }: {
       <p className="small">{w.text}</p>
       <div className="flex flex-wrap gap-1.5">
         {w.fix && (w.fix.do === "edit" ? editor && <Sheet title="Check this" trigger={w.fix.text} className="chip" label={`${w.fix.text}: ${name}`}>{editor}</Sheet>
-          : <ActionForm action={fix} hidden={{ ...hidden, do: w.fix.do, target: w.fix.id ?? "" }} ask={ask} className="contents" buttonClass="chip" buttonLabel={`${w.fix.text}: ${name}`} submit={<span>{w.fix.text}</span>} />)}
+          : <ActionForm action={fix} hidden={{ ...hidden, do: w.fix.do, target: w.fix.id ?? "" }} ask={ask} yes={w.fix.text} className="contents" buttonClass="chip" buttonLabel={`${w.fix.text}: ${name}`} submit={<span>{w.fix.text}</span>} />)}
         {w.ok && <ActionForm action={dismiss} hidden={{ ...hidden, code: w.code }} className="contents" buttonClass="chip" buttonLabel={`${w.ok}: ${name}`} submit={<span>{w.ok}</span>} />}
       </div>
     </div>
@@ -99,7 +99,7 @@ function ForAll({ m, drafts }: { m: Money; drafts: Reviewed[] }) {
     <>
       {photos}
       {old.length > 1 && (
-        <ActionForm action={fixMany} hidden={{ do: "old" }} className={box} buttonClass="chip justify-self-start" submit={<span>Discard these {old.length}</span>} ask={`Discard ${old.length} entries? They won’t be recorded.`}>
+        <ActionForm action={fixMany} hidden={{ do: "old" }} className={box} buttonClass="chip justify-self-start" submit={<span>Discard these {old.length}</span>} ask={`Discard ${old.length} entries? They won’t be recorded.`} yes="Discard" said="Discarded.">
           <p className="small">{old.length} entries are from before {shortDay(m.openedOn)}, so they’re already in your opening balance.</p>{ids(old)}
         </ActionForm>
       )}
@@ -117,7 +117,7 @@ export function ReviewCard({ m, review }: { m: Money; review: Awaited<ReturnType
   };
   const held = uploads.filter((u) => u.problem), reading = uploads.length - held.length, shown = ready.slice(0, SHOWN);
   return (
-    <Card title="To review" icon={ClipboardCheck} className="lg:col-span-4" badge={<Badge>{plural(drafts.length, "entry", "entries")}</Badge>}>
+    <Card title="To review" icon={ClipboardCheck} className="mb-5" badge={<Badge>{plural(drafts.length, "entry", "entries")}</Badge>}>
       <div id="review" className="grid scroll-mt-6 grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-2">
         {(working || held.length > 0) && (
           <div className="grid gap-2 lg:col-span-2">

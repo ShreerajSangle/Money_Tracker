@@ -15,7 +15,12 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Room for a 4 MB receipt. src/lib/receipts.ts checks the size and type.
-  experimental: { serverActions: { bodySizeLimit: "4.5mb" } },
+  experimental: {
+    serverActions: { bodySizeLimit: "4.5mb" },
+    // Going back to a page seen in the last half minute is instant. This lives only in that browser tab's memory:
+    // saving anything, refreshing or signing out empties it.
+    staleTimes: { dynamic: 30 },
+  },
   // Photos are read by a separate worker that loads its own files, which the build can't see.
   serverExternalPackages: ["tesseract.js"],
   outputFileTracingIncludes: {

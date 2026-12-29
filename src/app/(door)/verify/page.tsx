@@ -8,7 +8,7 @@ export const metadata = { title: "Enter your code" };
 
 export default async function Page({ searchParams }: PageProps<"/verify">) {
   const { db, step } = await getAccess();
-  if (step === "sign-in") redirect("/sign-in");
+  if (step === "sign-in" || step === "expired") redirect("/sign-in");
   if (step === "no-access") redirect("/no-access");
   if (step === "set-up") redirect("/set-up");
   const { data } = await db.auth.mfa.listFactors();

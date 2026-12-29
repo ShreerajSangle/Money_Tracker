@@ -1,20 +1,17 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getAccess, requireMember } from "@/lib/access";
-import { ACTIVE_COOKIE, IDLE_SECONDS, hasFreshCode, mfaAt, safeNext } from "@/lib/session-rules";
-import { cookieOptions, userClient } from "@/lib/supabase/server";
+import { deleteAllReceipts } from "@/lib/receipts";
+import { hasFreshCode, mfaAt, safeNext } from "@/lib/session-rules";
+import { deleteAccount, othersHaveAccess } from "@/lib/supabase/admin";
+import { userClient } from "@/lib/supabase/server";
 
 export type FormState = { error?: string; setup?: { factorId: string; qr: string; secret: string } };
 
 const codeRule = z.string().transform((v) => v.replace(/\s/g, "")).pipe(z.string().regex(/^\d{6}$/));
 const tooMany = "Too many attempts. Wait a minute, then try again.";
-
-async function markActive() {
-  (await cookies()).set(ACTIVE_COOKIE, "1", { ...cookieOptions, maxAge: IDLE_SECONDS });
-}
 
 export async function signIn(_: FormState, form: FormData): Promise<FormState> {
   const input = z.object({ email: z.email().max(254), password: z.string().min(1).max(200) })
@@ -39,7 +36,7 @@ export async function openInvite(_: FormState, form: FormData): Promise<FormStat
 
 async function requireJoining() {
   const { db, step } = await getAccess();
-  if (step === "sign-in") redirect("/sign-in");
+  if (step === "sign-in" || step === "expired") redirect("/sign-in");
   if (step === "no-access") redirect("/no-access");
   if (step !== "set-up") redirect("/");
   return db;
@@ -87,7 +84,6 @@ export async function confirmAuthenticator(state: FormState, form: FormData): Pr
     const { error: joinError } = await access.db.rpc("finish_joining");
     if (joinError) return { ...state, error: "Couldn’t finish joining. Ask for a new link." };
   }
-  await markActive();
   redirect(joining ? "/account?welcome=1" : "/account");
 }
 
@@ -106,13 +102,11 @@ export async function verifyCode(_: FormState, form: FormData): Promise<FormStat
   const { error } = await db.auth.mfa.challengeAndVerify({ factorId: chosen.id, code: code.data });
   if (error) return { error: error.status === 429 ? tooMany : "That code didn’t work. Try the newest one." };
   if (firstTime) await db.rpc("log_activity", { activity: "signed_in" });
-  await markActive();
   redirect(safeNext(form.get("next")));
 }
 
 export async function signOut() {
   await (await userClient()).auth.signOut({ scope: "local" });
-  (await cookies()).delete(ACTIVE_COOKIE);
   redirect("/sign-in");
 }
 
@@ -121,6 +115,25 @@ export async function signOutEverywhere() {
   const { error } = await db.rpc("end_all_sessions");
   if (error) throw new Error("Could not end sessions");
   await db.auth.signOut({ scope: "global" });
-  (await cookies()).delete(ACTIVE_COOKIE);
   redirect("/sign-in");
+}
+
+/** For good. Files first, because nobody could open that folder once its owner is gone. */
+export async function deleteMyAccount(_: FormState, form: FormData): Promise<FormState> {
+  const { db, claims, member } = await requireMember("/account/delete");
+  if (!hasFreshCode(claims)) redirect("/verify?next=%2Faccount%2Fdelete");
+  if (String(form.get("confirm") ?? "").trim().toLowerCase() !== "delete") return { error: "Type the word delete to confirm. Nothing was changed." };
+  try {
+    if (member.role === "owner" && (await othersHaveAccess())) return { error: "Other people still use this site. Remove their access in Admin first." };
+  } catch {
+    return { error: "Couldn’t check who else uses this site. Nothing was changed." };
+  }
+  try {
+    await deleteAllReceipts(db, member.user_id);
+    await deleteAccount(member.user_id);
+  } catch {
+    return { error: "Couldn’t finish. Some of your receipts may already be gone, your records are not. Try again." };
+  }
+  await db.auth.signOut({ scope: "local" });
+  redirect("/delete-data?done=1");
 }

@@ -40,6 +40,7 @@ export const monthYear = format({ month: "long", year: "numeric" });
 export const monthName = format({ month: "long" });
 export const weekdayName = format({ weekday: "long" });
 export const weekdayShort = format({ weekday: "short" });
+export const dayLabel = (day: Day, today: Day) => (day === today ? "Today" : shortDay(day));
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const percent = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);

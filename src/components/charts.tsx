@@ -1,51 +1,36 @@
-import type { ReactNode } from "react";
+import Link from "next/link";
 import { daysBetween } from "@/lib/money/dates";
-import { percent, shortDay, type MoneyText } from "@/lib/money/format";
+import { percent, type MoneyText } from "@/lib/money/format";
 import type { Point } from "@/lib/money/plan";
 
 export function Bar({ value, of, color = "var(--ink)", label }: { value: number; of: number; color?: string; label: string }) {
   const share = of > 0 ? Math.min(1, Math.max(0, value / of)) : value > 0 ? 1 : 0;
   return (
-    <div role="img" aria-label={`${label}: ${percent(value, of)}%`} className="h-1.5 overflow-hidden rounded-full bg-well">
-      <div className="h-full rounded-full" style={{ width: `${share * 100}%`, background: color }} />
-    </div>
+    <span role="img" aria-label={`${label}: ${percent(value, of)}%`} className="block h-1.5 overflow-hidden rounded-full bg-well">
+      <span className="block h-full rounded-full" style={{ width: `${share * 100}%`, background: color }} />
+    </span>
   );
 }
 
-/** Parts of a whole, in one bar with a list of names and amounts under it. */
-export function Split({ parts, label, money }: { money: MoneyText; parts: { name: string; cents: number; color: string }[]; label: string }) {
+/** Parts of a whole, in one bar with a list of names and amounts under it. A part with an address opens the payments behind it. */
+export function Split({ parts, label, money }: { money: MoneyText; parts: { name: string; cents: number; color: string; href?: string }[]; label: string }) {
   const whole = parts.reduce((n, p) => n + Math.max(0, p.cents), 0); // refunds can take one below zero
   return (
     <div>
       {parts.length > 1 && <div role="img" aria-label={label} className="mb-4 flex h-6 gap-0.5 overflow-hidden rounded-lg bg-well">
         {parts.filter((p) => p.cents > 0).map((p) => <div key={p.name} style={{ width: `${(p.cents / whole) * 100}%`, background: p.color }} />)}
       </div>}
-      <ul className="grid grid-cols-1 gap-2">
-        {parts.map((p) => (
-          <li key={p.name} className="flex items-center gap-2.5">
-            <svg aria-hidden width="12" height="12" className="shrink-0"><rect width="12" height="12" rx="3" fill={p.color} /></svg>
-            <span className="min-w-0 flex-1 truncate">{p.name}</span><span className="font-semibold">{money(p.cents)}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-export function Ring({ parts, of, children, money }: { money: MoneyText; parts: { name: string; cents: number; color: string }[]; of: number; children: ReactNode }) {
-  const spent = parts.reduce((n, p) => n + p.cents, 0), whole = Math.max(of, spent, 1);
-  const shown = parts.filter((p) => p.cents > 0);
-  return (
-    <div className="relative mx-auto grid size-52 place-items-center text-center">
-      <svg viewBox="0 0 120 120" role="img" aria-label={`${money(spent)} of ${money(of)} spent`} className="absolute inset-0 -rotate-90">
-        <circle cx="60" cy="60" r="52" fill="none" stroke="var(--well)" strokeWidth="11" />
-        {shown.map((p, i) => {
-          const before = shown.slice(0, i).reduce((n, q) => n + q.cents, 0);
-          const length = (p.cents / whole) * 100;
-          return <circle key={p.name} cx="60" cy="60" r="52" fill="none" stroke={p.color} strokeWidth="11" pathLength={100} strokeDasharray={`${Math.max(0.4, length - 0.8)} 100`} strokeDashoffset={-(before / whole) * 100} />;
+      <ul>
+        {parts.map((p) => {
+          const line = (
+            <>
+              <svg aria-hidden width="12" height="12" className="shrink-0"><rect width="12" height="12" rx="3" fill={p.color} /></svg>
+              <span className="min-w-0 flex-1 truncate">{p.name}</span><span className="amount font-semibold">{money(p.cents)}</span>
+            </>
+          );
+          return <li key={p.name}>{p.href ? <Link href={p.href} scroll={false} className="row-link"><span className="flex items-center gap-2.5">{line}</span></Link> : <span className="flex items-center gap-2.5 py-1">{line}</span>}</li>;
         })}
-      </svg>
-      <div className="relative">{children}</div>
+      </ul>
     </div>
   );
 }
@@ -108,12 +93,10 @@ export function Compare({ rows, color }: { rows: { name: string; text: string; v
     <ul className="grid gap-3">
       {rows.map((r, i) => (
         <li key={r.name}>
-          <p className="mb-1.5 flex justify-between gap-3"><span>{r.name}</span><span className="whitespace-nowrap font-semibold">{r.text}</span></p>
+          <p className="mb-1.5 flex justify-between gap-3"><span className="min-w-0 truncate">{r.name}</span><span className="amount font-semibold">{r.text}</span></p>
           <Bar value={r.value} of={most} label={r.name} color={i ? color : undefined} />
         </li>
       ))}
     </ul>
   );
 }
-
-export const dayLabel = (day: string, today: string) => (day === today ? "Today" : shortDay(day));

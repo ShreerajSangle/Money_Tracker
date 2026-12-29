@@ -1,8 +1,11 @@
+import { redirect } from "next/navigation";
 import { SignInForm } from "@/components/forms";
+import { getAccess } from "@/lib/access";
 
 export const metadata = { title: "Sign in" };
 
-export default function Page() {
+export default async function Page() {
+  if ((await getAccess()).step === "ok") redirect("/");
   return (
     <>
       <h1 className="display">Your money.</h1>

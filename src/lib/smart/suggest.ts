@@ -86,25 +86,27 @@ export async function askWaiting(m: Money): Promise<number> {
     // Try again later, but not for ever. After that it is for the person to say.
     if (drafts.some((d) => Date.now() - Date.parse(d.created_at) < GIVE_UP_AFTER)) return -1;
   }
-  await Promise.all(drafts.map(async (d, n) => {
+  const unwanted: string[] = [], changes = drafts.flatMap((d, n) => {
     const said = answers?.get(n), before: Answer = { kind: d.guess?.kind ?? null, category: d.guess?.category ?? null };
     // A kind the rules were sure of stays, and only the budget is filled in.
     const answer: Answer = before.kind ? { kind: before.kind, category: before.category ?? said?.category ?? null } : { kind: said?.kind ?? null, category: said?.category ?? null };
     const guess = withClassifier({ ...answer, by: said?.kind ? "groq" : "rules", base: answer }, d.seen, d.source === "typed" ? null : model);
     // Something typed in already has its kind and amount. Only a budget they already have is offered.
-    if (d.source === "typed" && (!guess.category || isNew(guess.category))) { await m.db.from("drafts").delete().eq("id", d.id).eq("asking", true); return; }
-    // Only while it's still waiting: anything the person has changed since is theirs.
-    await m.db.from("drafts").update({ asking: false, guess, entry: { ...d.entry, kind: guess.kind, category: guess.category } }).eq("id", d.id).eq("status", "pending").eq("asking", true);
-  }));
+    if (d.source === "typed" && (!guess.category || isNew(guess.category))) { unwanted.push(d.id); return []; }
+    return { id: d.id, asking: false, guess, entry: { ...d.entry, kind: guess.kind, category: guess.category } };
+  });
+  // Only while they're still waiting: anything the person has changed since is theirs.
+  await Promise.all([
+    changes.length > 0 && m.db.rpc("change_drafts", { changes, only_asking: true }),
+    unwanted.length > 0 && m.db.from("drafts").delete().in("id", unwanted).eq("asking", true),
+  ]);
   return data.length === BATCH ? 1 : 0;
 }
 
 
-/** How well suggestions are doing, for the person they belong to. */
-export function scoreOf(reviewed: Draft[], payments: { id: string; category_id: string | null; parts: unknown; kind: string }[], budgets: { id: string; name: string }[]) {
-  const mine = reviewed.filter((d) => d.guess && d.source !== "typed"), found = new Map(payments.map((p) => [p.id, p]));
+/** How well suggestions are doing, for the person they belong to. `changedLater` were filed under something else after being approved here. */
+export function scoreOf(reviewed: Draft[], changedLater: number, budgets: { id: string; name: string }[]) {
+  const mine = reviewed.filter((d) => d.guess && d.source !== "typed");
   const wasRight = (d: Draft) => d.guess!.kind === d.entry.kind && (d.guess!.kind === "unpaid" || settle(d.guess!.category, budgets) === settle(largest(d.entry), budgets));
-  // Filed under something else later, although it was approved here: a mistake that no warning caught.
-  const changedLater = mine.filter((d) => { const p = found.get(d.payment_id ?? ""); return p && !p.parts && !d.entry.parts && d.entry.kind === "spending" && (p.kind !== "spending" || p.category_id !== d.entry.category); }).length;
   return { reviewed: mine.length, right: mine.filter(wasRight).length, dismissed: mine.reduce((n, d) => n + d.dismissed.filter((c) => !["day", "split", "currency", "category"].includes(c) && !c.startsWith("in:")).length, 0), changedLater, trial: tryOut(examplesFrom(reviewed, budgets)) };
 }

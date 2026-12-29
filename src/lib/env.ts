@@ -16,5 +16,7 @@ export const env = {
   /** The first one answers. The next is asked only if it can't. */
   get groqModels() { const set = (process.env.DEFAULT_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean); return set.length ? set : ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]; },
   get groqUrl() { return (process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/$/, ""); },
+  /** Shown on the Contact page. Without it, the page sends people to whoever invited them. */
+  get contactEmail() { return process.env.CONTACT_EMAIL?.trim() || null; },
   get siteUrl() { return read("SITE_URL").replace(/\/$/, ""); },
 };

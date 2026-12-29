@@ -1,8 +1,7 @@
 import "server-only";
 import { cache } from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { ACTIVE_COOKIE, hasFreshCode, nextStep, type Claims, type Member } from "@/lib/session-rules";
+import { hasFreshCode, nextStep, type Claims, type Member } from "@/lib/session-rules";
 import { userClient } from "@/lib/supabase/server";
 
 /** Reads and verifies the session once per request. */
@@ -18,14 +17,13 @@ export const getAccess = cache(async () => {
     if (error) throw new Error("Could not check access");
     member = row as Member | null;
   }
-  const active = (await cookies()).has(ACTIVE_COOKIE);
-  return { db, claims, member, step: nextStep(claims, member, active) };
+  return { db, claims, member, step: nextStep(claims, member) };
 });
 
 /** Call at the top of every private page and action. Hiding a link is not protection. */
 export async function requireMember(from = "/") {
   const { db, claims, member, step } = await getAccess();
-  if (step === "sign-in") redirect("/sign-in");
+  if (step === "sign-in" || step === "expired") redirect("/sign-in");
   if (step === "no-access") redirect("/no-access");
   if (step === "set-up") redirect("/set-up");
   if (step === "verify") redirect(`/verify?next=${encodeURIComponent(from)}`);

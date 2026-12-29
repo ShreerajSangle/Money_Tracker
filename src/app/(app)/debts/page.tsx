@@ -1,17 +1,17 @@
-import { ChartLine, CreditCard, Flag, Landmark, Percent, Plus, Sparkles, Undo2 } from "lucide-react";
+import { Plus, Undo2 } from "lucide-react";
 import { payDebt, saveDebt } from "@/app/actions/money";
 import { ActionForm, Sheet } from "@/components/action-form";
 import { PayMore } from "@/components/bit-more";
-import { Badge, Card, Empty } from "@/components/card";
-import { Bar, dayLabel, LineChart, Split } from "@/components/charts";
+import { Badge, Card, Empty, Fold } from "@/components/card";
+import { Bar, LineChart, Split } from "@/components/charts";
 import { DotNumber } from "@/components/dot-number";
 import { Field } from "@/components/forms";
 import { ItemIcon } from "@/components/icons";
 import { Amount, EditSheet, IconPicker, PayTick, RemoveMovement, Select } from "@/components/money-fields";
 import { PageHead } from "@/components/page-head";
-import { Water } from "@/components/water";
+import { PlanTabs } from "@/components/plan-tabs";
 import { addDays, addMonths } from "@/lib/money/dates";
-import { amountText, monthYear, percent, plural, shortDay } from "@/lib/money/format";
+import { amountText, dayLabel, monthYear, percent, shortDay } from "@/lib/money/format";
 import { loadMoney, type Money } from "@/lib/money/load";
 import { payOff } from "@/lib/money/plan";
 
@@ -45,8 +45,9 @@ export default async function Page() {
   if (debts.length === 0) {
     return (
       <>
+        <PlanTabs here="/debts" />
         <PageHead today={today} title="No debts here." remark="Long may it last." />
-        <Card title="Paying something off?" icon={CreditCard} className="max-w-xl"><Empty title="A card, a loan, a sofa on instalments." action={add}>Add it to see the day it’s gone, and what a bit extra would save you.</Empty></Card>
+        <Card title="Paying something off?" className="max-w-xl"><Empty title="A card, a loan, a sofa on instalments." action={add}>Add it to see the day it’s gone, and what a bit extra would save you.</Empty></Card>
       </>
     );
   }
@@ -70,65 +71,64 @@ export default async function Page() {
 
   return (
     <>
+      <PlanTabs here="/debts" />
       <PageHead today={today}
         title={owed ? `${money(owed)} left to pay off.` : "All paid off."} remark={first ? (stuck.length ? `${stuck[0].name} isn’t shrinking.` : `${first.name} goes first.`) : "Well done."}
         facts={[...(last && !stuck.length ? [<>Debt free by <b>{monthYear(last.end!)}</b></>] : []), ...(interest ? [<>About <b>{moneyRound(interest)}</b> of interest to come</>] : [])]} action={add}
       />
-      <div className="grid gap-5 lg:grid-cols-4">
-        <Card title="Down to zero" icon={ChartLine} tone="burgundy" className="lg:col-span-2" badge={last && <Badge good>{monthYear(last.end!)}</Badge>}>
-          {last ? (
-            <>
-              <div className="flex flex-wrap items-end gap-x-4 gap-y-2"><DotNumber value={String(last.plan!.payments)} className="h-11" /><p className="text-soft">{last.plan!.payments === 1 ? "payment" : "payments"} until<br />{last.name} is gone</p></div>
-              <LineChart ahead={down} mark={{ point: down[0], text: `Today ${money(down[0].cents)}` }} label={`What you owe falls from ${money(down[0].cents)} to nothing by ${monthYear(last.end!)}.`} from="Today" to={monthYear(last.end!)} />
-              {stuck.length > 0 && <p className="mt-3 font-medium text-alert">{stuck.map((d) => d.name).join(" and ")} left out: the payment doesn’t cover the interest.</p>}
-            </>
-          ) : <Empty title={owed ? "At this rate it won’t shrink." : "Nothing left to pay."}>{owed && "The payment doesn’t cover the interest. Try a bigger one with the slider below."}</Empty>}
-        </Card>
-        <Card title="Paid off so far" icon={Landmark} tone="midnight" className="min-h-72" badge={<Badge good>{percent(paidOff, borrowed)}% done</Badge>}>
-          <Water level={(owed / borrowed) * 0.7} />
-          <DotNumber value={moneyRound(paidOff)} className="h-11 self-start" /><p className="mt-3">of {money(borrowed)}</p>
-          <p className="small mt-auto pt-8">The water is what you still owe.</p>
-        </Card>
-        {first ? (
-          <Card title={first.name} icon={Flag} tone="umber" badge={<Badge>{first.next < today ? "Late" : dayLabel(first.next, today)}</Badge>}>
-            <DotNumber value={moneyRound(first.owedCents)} className="h-11 self-start" />
-            <p className="mb-4 mt-3 text-soft">to go{first.plan ? `, ${plural(first.plan.payments, "payment")}` : ""}</p>
-            <Bar value={first.borrowedCents - first.owedCents} of={first.borrowedCents} color="var(--coin)" label={`${first.name} paid off`} />
-            <div className="mt-auto grid gap-2 pt-6">
-              <ActionForm action={payDebt} hidden={{ id: first.id, due: first.next }} className="grid gap-2" submit={`Mark ${money(first.cents)} paid`} />
-              <Sheet title={`Pay extra on ${first.name}`} trigger="Pay extra" className="button button-quiet"><ActionForm action={payDebt} hidden={{ id: first.id }} submit="Record payment"><Amount label="Extra payment" name="amount" placeholder="40" required hint="On top of the planned one, which stays due." /></ActionForm></Sheet>
-            </div>
-          </Card>
-        ) : <Card title="All gone" icon={Flag} tone="umber"><Empty title="You’re debt free." /></Card>}
-        <Card title="Pay a bit more" icon={Sparkles} tone="moss">
-          {open.length ? <PayMore debts={open.map(({ id, name, owedCents, paymentCents, rate, cadence, next }) => ({ id, name, owedCents, paymentCents, rate, cadence, next }))} /> : <Empty title="Nothing left to speed up." />}
-        </Card>
-        <Card title="Interest to come" icon={Percent} className="self-start">
-          <DotNumber value={moneyRound(interest)} className="mb-6 h-11 self-start" />
-          {interest > 0 ? <Split money={money} label="Estimated interest on each debt" parts={ending.map((d) => ({ name: d.name, cents: d.plan!.interestCents, color: `var(--${d.color})` }))} /> : <p className="text-soft">{stuck.length ? "It keeps growing until the payment goes up." : "None of these charge interest."}</p>}
-          <p className="small mt-4 text-soft">An estimate. Interest isn’t added to what you owe here, so update it from your statement now and then.</p>
-        </Card>
-        <Card title="All debts" icon={CreditCard} className="self-start lg:col-span-2" badge={<Badge>{plural(debts.length, "debt")}</Badge>}>
+      <div className="screen">
+        <Card title="All debts" badge={<Badge>{percent(paidOff, borrowed)}% paid off</Badge>}>
           <ul className="divide-y divide-line">
             {all.map((d) => (
-              <li key={d.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2 py-3 first:pt-0">
-                <ItemIcon icon={d.icon} color={d.color} />
-                <div className="min-w-0"><p className="truncate font-medium">{d.name}</p><p className="small text-soft">{d.owedCents ? <>{money(d.owedCents)} left, {money(d.cents)} {d.next < today ? "was due" : "due"} {shortDay(d.next)}{d.end && `, gone ${monthYear(d.end)}`}</> : "Paid off"}</p></div>
-                <div className="flex items-center">
+              <li key={d.id} className="py-4 first:pt-0">
+                <div className="flex items-center gap-2">
+                  <ItemIcon icon={d.icon} color={d.color} />
+                  <div className="ml-1 min-w-0 flex-1"><p className="truncate font-medium">{d.name}</p><p className="small text-soft">{d.owedCents ? <>{money(d.owedCents)} left, {money(d.cents)} {d.next < today ? "was due" : "due"} {shortDay(d.next)}{d.end && `, gone ${monthYear(d.end)}`}</> : "Paid off"}</p></div>
                   <EditSheet title="Edit debt" name={d.name} remove={{ table: "debts", id: d.id, ask: `Delete ${d.name}? Payments you’ve already made stay in your history.` }}><DebtForm debt={d} today={today} /></EditSheet>
                   {d.owedCents > 0 && <PayTick kind="debt" id={d.id} due={d.next} name={d.name} cents={d.cents} />}
                 </div>
-                <div className="col-span-3"><Bar value={d.borrowedCents - d.owedCents} of={d.borrowedCents} color={`var(--${d.color})`} label={`${d.name} paid off`} /></div>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <div className="min-w-32 flex-1"><Bar value={d.borrowedCents - d.owedCents} of={d.borrowedCents} color={`var(--${d.color})`} label={`${d.name} paid off`} /></div>
+                  {d.owedCents > 0 && <Sheet title={`Pay extra on ${d.name}`} label={`Pay extra on ${d.name}`} trigger="Pay extra" className="chip small"><ActionForm action={payDebt} hidden={{ id: d.id }} submit="Record payment"><Amount label="Extra payment" name="amount" placeholder="40" required hint="On top of the planned one, which stays due." /></ActionForm></Sheet>}
+                </div>
               </li>
             ))}
           </ul>
           {history.length > 0 && (
             <div className="mt-4">
-              <h3 className="border-b border-line pb-2 font-medium text-soft">Latest payments</h3>
-              <ul>{history.map((t) => <li key={t.id} className="flex items-center gap-3"><span className="min-w-0 flex-1 truncate">{t.label}, {dayLabel(t.occurred_on, today)}</span><span className="font-semibold">{money(-t.delta_cents)}</span>{canUndo(t) && <RemoveMovement id={t.id} label={`Undo paying ${t.label}`}><Undo2 aria-hidden size={18} /></RemoveMovement>}</li>)}</ul>
+              <h3 className="small border-b border-line pb-1.5 font-medium text-soft">Latest payments</h3>
+              <ul className="divide-y divide-line">{history.map((t) => <li key={t.id} className="flex min-h-11 items-center gap-3"><span className="min-w-0 flex-1 truncate">{t.label}, {dayLabel(t.occurred_on, today)}</span><span className="amount font-semibold">{money(-t.delta_cents)}</span>{canUndo(t) && <RemoveMovement id={t.id} label={`Undo paying ${t.label}`}><Undo2 aria-hidden size={18} /></RemoveMovement>}</li>)}</ul>
             </div>
           )}
         </Card>
+        <div className="stack">
+          <Card title="Down to zero" badge={last && <Badge good>{monthYear(last.end!)}</Badge>}>
+            {last ? (
+              <>
+                <div className="flex flex-wrap items-end gap-x-4 gap-y-2"><DotNumber value={String(last.plan!.payments)} className="h-10" /><p className="text-soft">{last.plan!.payments === 1 ? "payment" : "payments"} until<br />{last.name} is gone</p></div>
+                <LineChart ahead={down} mark={{ point: down[0], text: `Today ${money(down[0].cents)}` }} label={`What you owe falls from ${money(down[0].cents)} to nothing by ${monthYear(last.end!)}.`} from="Today" to={monthYear(last.end!)} />
+                {stuck.length > 0 && <p className="mt-3 font-medium text-alert">{stuck.map((d) => d.name).join(" and ")} left out: the payment doesn’t cover the interest.</p>}
+              </>
+            ) : <Empty title={owed ? "At this rate it won’t shrink." : "Nothing left to pay."}>{owed && "The payment doesn’t cover the interest. Try a bigger one with the slider below."}</Empty>}
+          </Card>
+          {open.length > 0 && (
+            <div className="card card-plain">
+              <Fold title="Pay a bit more" hint="See what it would save you">
+                <div className="flex flex-col pt-4"><PayMore debts={open.map(({ id, name, owedCents, paymentCents, rate, cadence, next }) => ({ id, name, owedCents, paymentCents, rate, cadence, next }))} /></div>
+              </Fold>
+            </div>
+          )}
+          {interest > 0 && (
+            <div className="card card-plain">
+              <Fold title="Interest to come" hint={`About ${moneyRound(interest)}`}>
+                <div className="pt-4">
+                  <Split money={money} label="Estimated interest on each debt" parts={ending.map((d) => ({ name: d.name, cents: d.plan!.interestCents, color: `var(--${d.color})` }))} />
+                  <p className="small mt-3 text-soft">An estimate. Interest isn’t added to what you owe here, so update it from your statement now and then.</p>
+                </div>
+              </Fold>
+            </div>
+          )}
+        </div>
       </div>
     </>
   );

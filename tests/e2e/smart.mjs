@@ -60,7 +60,7 @@ await run(110, async (db) => {
   // Off, until the person turns it on ---------------------------------------
   await go(me, "spending"); await press(me, "Add photos or a statement"); await see(me, "Add photos of receipts and bills");
   const ink = (el) => getComputedStyle(el).color;
-  assert.equal(await sheet.evaluate(ink), await me.locator("body").evaluate(ink), "a window opened from a dark card can still be read");
+  assert.equal(await sheet.evaluate(ink), await me.locator("body").evaluate(ink), "the window can be read");
   await sheet.getByLabel("Files", { exact: true }).setInputFiles([await photo("off.png")]); await see(me, "Turn on Smart entry in Account");
   assert.equal(state.sent.length, 0, "nothing is sent while it is off");
   const picker = sheet.getByLabel("Files", { exact: true }), takesPhotos = async () => (await picker.getAttribute("accept")).includes("image/jpeg");
@@ -73,7 +73,7 @@ await run(110, async (db) => {
   step("photos are refused and nothing is sent until Smart entry is turned on");
 
   // The mixed batch -----------------------------------------------------------
-  await go(me, "spending"); await me.getByLabel("What did you buy?").fill("tesco 52.40"); await me.getByRole("main").getByText("Groceries", { exact: true }).first().click();
+  await go(me, "spending"); await me.getByRole("button", { name: "Add a payment" }).first().click(); await sheet.getByLabel("What did you buy?").fill("tesco 52.40"); await sheet.getByText("Groceries", { exact: true }).first().click();
   await me.getByLabel("Day", { exact: true }).fill(yesterday); await press(me, "Add spending"); await see(me, "tesco, €52.40, added.");
   const items = [["Milk", "1.60"], ["Bread", "2.40"], ["Eggs", "3.20"], ["Chicken", "9.80"], ["Rice", "4.00"], ["Apples", "3.50"], ["Cheese", "6.50"], ["Pasta", "2.00"], ["Bleach", "7.40"], ["Kitchen roll", "12.00"]];
   state.photos.push(
@@ -208,7 +208,7 @@ await run(110, async (db) => {
   // Recorded payments, and typed ones without a budget ------------------------------
   await db.query("insert into transactions (user_id, kind, delta_cents, label, occurred_on) values ($1, 'spending', -5000, 'To Backup account', $2)", [sam, yesterday]);
   state.names["Zorblat"] = { kind: "spending", category: "Groceries" };
-  await go(me, "spending"); await me.getByLabel("What did you buy?").fill("zorblat 6"); await press(me, "Add spending"); await see(me, "zorblat, €6, added.");
+  await go(me, "spending"); await me.getByRole("button", { name: "Add a payment" }).first().click(); await sheet.getByLabel("What did you buy?").fill("zorblat 6"); await sheet.getByRole("button", { name: "Add spending" }).click(); await see(me, "zorblat, €6, added.");
   await settles(() => one("select count(*)::int from drafts where source = 'typed' and not asking"), 1); await go(me, "spending"); await press(me, "Yes, file Zorblat under Groceries");
   await settles(() => one("select c.name from transactions t join categories c on c.id = t.category_id where t.label = 'Zorblat'"), "Groceries");
   const held = await balance(); await me.getByRole("link", { name: "Check 1" }).click(); await see(me, "Show all");
@@ -217,7 +217,7 @@ await run(110, async (db) => {
 
   // Groceries: 52.40 and 6.00 this month, next to 10.40 on the first of the month before.
   await db.query("insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on) select $1, 'spending', -1040, 'Lidl', id, ($2::date - interval '1 month')::date from categories where user_id = $1 and name = 'Groceries'", [sam, month]);
-  await go(me, `reports?month=${month}`); await see(me, "Groceries was €48 higher: €58.40, from €10.40."); await me.getByText("See the payments for groceries").click(); await see(me, "Lidl"); await shot(me, "changed");
+  await go(me, `reports?month=${month}`); await see(me, "€58.40, from €10.40"); await me.getByText("Groceries was €48 higher").click(); await see(me, "Lidl"); await shot(me, "changed");
   step("what changed names both amounts, with the payments behind them");
 
   // Other people ---------------------------------------------------------------------

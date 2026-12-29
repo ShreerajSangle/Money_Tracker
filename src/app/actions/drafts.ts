@@ -9,7 +9,7 @@ import { shortDay } from "@/lib/money/format";
 import { allRows, loadMoney, movementColumns, type Money, type Movement } from "@/lib/money/load";
 import { shareOf } from "@/lib/money/plan";
 import { day, failed, id, name, paydayFor, positive, read, readParts, readShare, saved, type Action, type MoneyState } from "@/lib/money/record";
-import { deleteReceipt, storeReceipt, typeOf } from "@/lib/receipts";
+import { deleteReceipt, deleteReceipts, storeReceipt, typeOf } from "@/lib/receipts";
 import { prepare, settles } from "@/lib/smart/approve";
 import { budgeted, draftColumns, isNew, kindNames, type Draft, type Entry } from "@/lib/smart/entry";
 import { readWaiting } from "@/lib/smart/read";
@@ -111,19 +111,13 @@ async function change(db: Money["db"], draft: Draft, to: { entry?: Entry; dismis
   return error ? failed : data.length ? saved(null) : gone;
 }
 
-/** Deletes a photo once nothing waiting needs it and no payment kept it. */
+/** Deletes photos once nothing waiting needs them and no payment kept them, however many there are, in two requests. */
 async function tidy(db: Money["db"], uploads: (string | null)[]) {
-  for (const upload of new Set(uploads.filter((u) => u !== null))) {
-    const [{ data: file }, { data: waiting, error }] = await Promise.all([
-      db.from("uploads").select("path").eq("id", upload).maybeSingle(),
-      db.from("drafts").select("id").eq("upload_id", upload).eq("status", "pending"),
-    ]);
-    if (error || !file?.path || waiting.length) continue;
-    const { data: kept, error: unsure } = await db.from("transactions").select("id").eq("receipt_path", file.path);
-    if (unsure) continue;
-    if (!kept.length) await deleteReceipt(db, file.path);
-    await db.from("uploads").update({ path: null }).eq("id", upload);
-  }
+  const files = [...new Set(uploads.filter((u) => u !== null))];
+  if (!files.length) return;
+  const { data, error } = await db.rpc("release_files", { files });
+  if (error) console.error("Files could not be tidied up");
+  else await deleteReceipts(db, data as string[]);
 }
 
 /** A photo goes with its payment when that is the only payment in it. */
@@ -206,14 +200,15 @@ export const fixMany: Action = async (_, form) => {
   const open = (await loadReview(m)).drafts.filter((d) => asked.data.includes(d.id) && d.entry.kind !== "unpaid" && d.warnings.some((w) => w.code === "day"));
   if (what === "old") {
     const old = open.filter((d) => d.entry.day && d.entry.day < m.openedOn);
-    const { error } = await m.db.from("drafts").update({ status: "dismissed", decided_at: new Date().toISOString(), asking: false }).in("id", old.map((d) => d.id)).eq("status", "pending");
+    const { error } = await m.db.rpc("change_drafts", { changes: old.map((d) => ({ id: d.id, discard: true })) });
     if (!error) await tidy(m.db, old.map((d) => d.upload_id));
     return saved(error);
   }
   if (what === "day" && (!on.success || on.data > m.today || on.data < m.openedOn)) return { error: `Choose a day from ${shortDay(m.openedOn)} to today.` };
   const these = open.filter((d) => (what === "day" ? !d.entry.day : what === "said" && !!d.entry.day && d.seen.doubts.includes("said")));
-  const done = await Promise.all(these.map((d) => change(m.db, d, { entry: what === "day" ? { ...d.entry, day: on.data! } : d.entry, dismissed: [...new Set([...d.dismissed, "day"])] })));
-  return done.find((d) => d.error) ?? (done.length ? saved(null) : gone);
+  const { data: done, error } = await m.db.rpc("change_drafts", { changes: these.map((d) => ({ id: d.id, asking: false, dismissed: [...new Set([...d.dismissed, "day"])], ...(what === "day" && { entry: { ...d.entry, day: on.data! } }) })) });
+  if (error) return failed;
+  return these.length && done === these.length ? saved(null) : { ...saved(null), ...gone };
 };
 
 export const dismissWarning: Action = async (_, form) => {

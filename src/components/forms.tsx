@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useId, type ReactNode } from "react";
-import { choosePassword, confirmAuthenticator, openInvite, signIn, startAuthenticator, verifyCode, type FormState } from "@/app/actions/session";
+import { choosePassword, confirmAuthenticator, deleteMyAccount, openInvite, signIn, startAuthenticator, verifyCode, type FormState } from "@/app/actions/session";
 
 export function Problem({ children }: { children?: ReactNode }) {
   return <p role="alert" className="text-alert font-medium empty:-mt-4">{children}</p>;
@@ -106,6 +106,17 @@ export function VerifyForm({ next, factors }: { next: string; factors: { id: str
       <CodeField />
       <Problem>{state.error}</Problem>
       <button className="button" disabled={busy}>{busy ? "Checking…" : "Unlock"}</button>
+    </form>
+  );
+}
+
+export function DeleteForm() {
+  const [state, action, busy] = useActionState<FormState, FormData>(deleteMyAccount, {});
+  return (
+    <form action={action} className="grid max-w-sm gap-4">
+      <Field label="Type delete to confirm" name="confirm" autoComplete="off" autoCapitalize="none" spellCheck={false} required />
+      <Problem>{state.error}</Problem>
+      <button className="button justify-self-start" disabled={busy}>{busy ? "Deleting…" : "Delete everything"}</button>
     </form>
   );
 }

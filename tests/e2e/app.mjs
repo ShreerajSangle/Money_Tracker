@@ -26,13 +26,28 @@ export const tab = async (context) => {
   page.setDefaultTimeout(8000);
   page.on("console", (m) => { if (m.type() === "error" && !/status of 4\d\d/.test(m.text())) problems.push(m.text()); });
   page.on("pageerror", (e) => problems.push(String(e)));
-  page.on("dialog", (d) => d.accept());
+  // Says yes to every question the app asks, as someone sure of themselves would. Set window.__ask to answer one yourself.
+  await page.addInitScript(() => new MutationObserver(() => { if (!window.__ask) document.querySelector("dialog.confirm[open] [data-yes]")?.click(); }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] }));
   return page;
 };
 export const phoneSize = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 export const at = (page, path) => page.waitForURL((u) => u.pathname === path);
 export const step = (name) => console.log("ok  ", name);
+/** Opens everything folded away on a page. */
+export const unfold = async (page) => { await page.locator("main h1").waitFor(); await page.evaluate(() => { for (const d of document.querySelectorAll("main details")) d.open = true; }); };
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+/** The same browser opened again later: its cookies are kept, and the hour-long token inside them has run out. */
+export async function reopen(page) {
+  const { cookies } = await page.context().storageState();
+  await page.context().close();
+  const parts = cookies.filter((c) => c.name.startsWith("sb-")).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  const session = JSON.parse(Buffer.from(parts.map((c) => c.value).join("").replace(/^base64-/, ""), "base64url"));
+  const value = `base64-${Buffer.from(JSON.stringify({ ...session, expires_at: 1 })).toString("base64url")}`, name = parts[0].name.replace(/\.\d+$/, "");
+  const chunks = value.length > 3180 ? value.match(/.{1,3180}/g).map((v, i) => [`${name}.${i}`, v]) : [[name, value]];
+  const again = await visitor();
+  await again.context().addCookies([...cookies.filter((c) => !parts.includes(c)), ...chunks.map(([name, value]) => ({ ...parts[0], name, value }))]);
+  return again;
+}
 /** Fills the three setup steps. `pay` answers the last one. */
 export async function setUp(page, { currency = "Euro, €", main, others = [], budgets = {}, pay }) {
   await page.getByLabel("Your currency").selectOption({ label: currency });
@@ -77,7 +92,7 @@ export async function run(seconds, checks, people) {
   setTimeout(() => { console.error(`FAILED: took over ${seconds} seconds\n`, log.slice(-2000)); next.kill(); process.exit(1); }, seconds * 1000).unref();
   try {
     for (let i = 0; ; i++) { try { await fetch(`${site}/sign-in`); break; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 100)); } }
-    await checks(fake.db);
+    await checks(fake.db, fake);
     assert.deepEqual(problems, [], "no browser errors or blocked scripts");
     step("no browser errors or blocked scripts");
   } catch (e) {

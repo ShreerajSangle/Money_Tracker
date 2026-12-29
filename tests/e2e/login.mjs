@@ -1,18 +1,41 @@
 // Walks through joining, login, locking, removal and reset in a real browser.
 import assert from "node:assert/strict";
-import { at, join, ownerLink, phoneSize, press, run, shot, site, step, visitor } from "./app.mjs";
+import { at, join, ownerLink, phoneSize, press, reopen, run, shot, site, step, visitor } from "./app.mjs";
 import { totp } from "./fake-supabase.mjs";
 
-await run(75, async () => {
+await run(150, async (db, fake) => {
   const stranger = await visitor();
-  for (const path of ["/", "/spending", "/budgets", "/bills", "/goals", "/debts", "/reports", "/account", "/admin", "/set-up", "/verify"]) {
+  for (const path of ["/spending", "/budgets", "/bills", "/goals", "/debts", "/accounts", "/reports", "/account", "/account/delete", "/admin", "/set-up", "/verify", "/nothing-here"]) {
     await stranger.goto(site + path); assert.equal(new URL(stranger.url()).pathname, "/sign-in", path);
   }
   const headers = (await stranger.goto(`${site}/sign-in`)).headers();
   assert.match(headers["content-security-policy"], /script-src 'self' 'nonce-[^']+' 'strict-dynamic';/);
   assert.match(headers["cache-control"], /no-store/);
   await shot(stranger, "sign-in");
-  step("signed-out visitors reach only the login page");
+  step("signed-out visitors reach none of the private pages");
+
+  // What anyone may read: each page has its own title, a description, one main heading and a way back home.
+  const titles = new Set();
+  for (const path of ["/", "/privacy", "/terms", "/cookies", "/delete-data", "/contact", "/sign-in"]) {
+    const answer = await stranger.goto(site + path);
+    assert.equal(answer.status(), 200, path); assert.equal(new URL(stranger.url()).pathname, path, path);
+    titles.add(await stranger.title());
+    assert.ok((await stranger.locator('meta[name="description"]').getAttribute("content")).length > 40, `${path} describes itself`);
+    assert.equal(await stranger.locator("h1").count(), 1, `${path} has one main heading`);
+    assert.ok(await stranger.locator('header a[href="/"], main a[href="/"]').count(), `${path} has a logo that leads home`);
+    for (const href of await stranger.locator("a[href^='/']").evaluateAll((all) => [...new Set(all.map((a) => a.getAttribute("href")))])) assert.ok((await stranger.request.get(site + href)).ok(), `${href}, linked from ${path}`);
+    for (const width of [320, 1440]) { await stranger.setViewportSize({ width, height: 900 }); assert.ok(await stranger.evaluate(() => [...document.querySelectorAll("body *")].every((e) => e.closest("[aria-hidden=true]") || e.getBoundingClientRect().right <= innerWidth + 1)), `${path} fits ${width}px`); }
+  }
+  assert.equal(titles.size, 7, "no two pages share a title");
+  for (const file of ["/favicon.ico", "/icon.svg", "/apple-icon.png", "/icon-512.png", "/manifest.webmanifest"]) assert.equal((await stranger.request.get(site + file, { maxRedirects: 0 })).status(), 200, file);
+  await stranger.setViewportSize({ width: 1280, height: 800 }); await stranger.goto(site);
+  assert.ok(await stranger.getByRole("main").getByRole("link", { name: "Sign in" }).first().isVisible());
+  await shot(stranger, "landing");
+  await stranger.getByLabel("What did you buy?").fill("coffee 4.50"); await press(stranger, "Add it");
+  await stranger.getByText("Coffee, €4.50").waitFor(); await stranger.getByRole("img", { name: "€179.50" }).waitFor();
+  await stranger.getByLabel("What did you buy?").fill("coffee"); await press(stranger, "Add it");
+  await stranger.getByText("Add a price too").waitFor();
+  step("the public pages open, describe themselves, link only to pages that exist, and the try-out works");
 
   const firstLink = await ownerLink();
   const owner = await visitor();
@@ -32,7 +55,7 @@ await run(75, async () => {
     await press(owner, "Create invite link");
     return owner.locator("code").innerText();
   };
-  const ana = await visitor();
+  let ana = await visitor();
   const anaSecret = await join(ana, await makeInvite("Ana"), "purple monkey dishwasher sky");
   await owner.goto(`${site}/admin`); await shot(owner, "admin");
   await ana.goto(`${site}/admin`); await at(ana, "/start"); // sent home, and home asks a new member to set up
@@ -47,10 +70,31 @@ await run(75, async () => {
   for (const path of ["/", "/spending", "/account"]) { await thief.goto(site + path); assert.equal(new URL(thief.url()).pathname, "/verify", path); }
   step("a stolen password gets no further than the code screen");
 
-  await ana.context().clearCookies({ name: "mt_active" });
-  await ana.goto(`${site}/spending`); await at(ana, "/verify");
-  await ana.getByLabel("6-digit code").fill(totp(anaSecret)); await press(ana, "Unlock"); await at(ana, "/spending");
-  step("an idle session locks, then reopens where it left off");
+  const signIn = async (page) => {
+    await page.goto(`${site}/sign-in`); await page.getByLabel("Email").fill("ana@example.com"); await page.getByLabel("Password").fill("purple monkey dishwasher sky");
+    await press(page, "Continue"); await at(page, "/verify");
+    await page.getByLabel("6-digit code").fill(totp(anaSecret)); await press(page, "Unlock"); await page.waitForURL((u) => u.pathname !== "/verify");
+  };
+  const stays = async (page, why) => { for (const path of ["/account", "/start"]) { await page.goto(site + path, { waitUntil: "networkidle" }); assert.equal(new URL(page.url()).pathname, path, why); } };
+  await db.query("update members set access_reset_at = now() - interval '1 year' where display_name = 'Ana'"); // an account older than its codes
+  await stays(ana, "another page"); await ana.reload(); assert.equal(new URL(ana.url()).pathname, "/start", "a refresh");
+  fake.age(1); ana = await reopen(ana); await stays(ana, "the browser reopened the next day");
+  await ana.goto(`${site}/sign-in`); assert.notEqual(new URL(ana.url()).pathname, "/sign-in", "nobody signed in is asked to sign in");
+  step("a code is asked for once, not on a refresh, a new page or a reopened browser");
+
+  await ana.goto(`${site}/account`); await press(ana, "Sign out"); await at(ana, "/sign-in");
+  await ana.goBack(); await ana.waitForTimeout(300);
+  assert.ok(!/Hello, Ana/.test(await ana.locator("body").innerText()), "Back shows nothing private after signing out");
+  await ana.goto(`${site}/account`); await at(ana, "/sign-in");
+  await signIn(ana); await stays(ana, "signed in again");
+  step("signing out takes the password and a new code to undo");
+
+  fake.age(31); ana = await reopen(ana);
+  await ana.goto(`${site}/account`); await at(ana, "/sign-in");
+  assert.ok(!(await ana.context().cookies()).some((c) => c.name.startsWith("sb-") && c.value), "the old session is gone from the browser");
+  await signIn(ana); await stays(ana, "signed in after the limit");
+  step("after 30 days it takes the password and a new code");
+  await owner.goto(`${site}/account`); // hers is an hour-long token issued before, so the page still opens
 
   await owner.goto(`${site}/admin`);
   await press(owner, "Remove"); await owner.getByText("Removed", { exact: true }).waitFor();
@@ -63,6 +107,27 @@ await run(75, async () => {
   const anaAgain = await visitor();
   await join(anaAgain, back, "entirely new password words");
   step("after a reset, only the new link gets back in, never an old session or password");
+
+  // Deleting: the wrong words change nothing, then everything of hers goes and the owner's stays.
+  const { rows: [her] } = await db.query("select user_id from members where display_name = 'Ana'"), { rows: [me] } = await db.query("select user_id from members where role = 'owner'");
+  for (const { user_id } of [her, me]) await db.query("insert into storage.objects (bucket_id, name) values ('receipts', $1 || '/a.jpg'), ('receipts', $1 || '/b.pdf')", [user_id]);
+  const files = async (who) => (await db.query("select count(*)::int n from storage.objects where name like $1 || '/%'", [who])).rows[0].n;
+  await owner.goto(`${site}/account/delete`); await owner.getByText("Other people still use this site").waitFor();
+  assert.equal(await owner.getByRole("button", { name: "Delete everything" }).count(), 0, "the owner can’t leave others without anyone to let them in");
+  await anaAgain.goto(`${site}/account`); await anaAgain.getByRole("link", { name: "Delete your account" }).click(); await at(anaAgain, "/account/delete"); await shot(anaAgain, "delete");
+  await anaAgain.getByLabel("Type delete to confirm").fill("no"); await press(anaAgain, "Delete everything");
+  await anaAgain.getByText("Type the word delete").waitFor(); assert.equal(await files(her.user_id), 2);
+  await anaAgain.getByLabel("Type delete to confirm").fill("delete"); await press(anaAgain, "Delete everything");
+  await at(anaAgain, "/delete-data"); await anaAgain.getByRole("heading", { name: "Your account is gone." }).waitFor();
+  assert.equal((await db.query("select count(*)::int n from members where user_id = $1", [her.user_id])).rows[0].n, 0);
+  assert.deepEqual([await files(her.user_id), await files(me.user_id)], [0, 2], "her files are gone, the owner’s are not");
+  await anaAgain.goto(`${site}/spending`); await at(anaAgain, "/sign-in");
+  step("someone can delete their own account, and only theirs");
+
+  const lost = await owner.goto(`${site}/nothing-here`); assert.equal(lost.status(), 404);
+  await owner.getByRole("heading", { name: "There’s nothing here." }).waitFor(); assert.match(await owner.title(), /Page not found/);
+  await owner.getByRole("link", { name: "Go to Overview" }).click(); await owner.waitForURL((u) => u.pathname !== "/nothing-here"); await shot(owner, "after-404");
+  step("a wrong address says so and leads back");
 
   const phone = await visitor(phoneSize);
   await phone.goto(`${site}/sign-in`);

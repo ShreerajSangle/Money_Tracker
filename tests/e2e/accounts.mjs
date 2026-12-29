@@ -1,12 +1,12 @@
 // Money someone already had, earned and moved, kept apart across accounts, and a currency for each person.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { at, phoneSize, press, run, setUp, shot, site, step, visitor } from "./app.mjs";
+import { at, phoneSize, press, run, setUp, shot, site, step, unfold, visitor } from "./app.mjs";
 
 const password = "correct horse battery staple", code = "123456";
 const people = [{ name: "Sam", role: "owner", email: "sam@example.com", password }, { name: "Ana", role: "member", email: "ana@example.com", password }];
 const plusDays = (n) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Dublin" }).format(Date.now() + n * 86_400_000);
-const today = plusDays(0), pages = ["", "spending", "budgets", "bills", "goals", "debts", "reports", "account"];
+const today = plusDays(0), pages = ["", "spending", "budgets", "bills", "goals", "debts", "accounts", "reports", "account"];
 const pounds = (cents) => `£${new Intl.NumberFormat("en-GB", { minimumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)}`;
 const see = (page, text) => page.getByText(text, { exact: false }).filter({ visible: true }).first().waitFor();
 const go = async (page, p) => { await page.goto(`${site}/${p}`); await page.locator("main h1").waitFor(); assert.notEqual(await page.locator("h1").innerText(), "That didn’t load.", `/${p} loads`); };
@@ -29,13 +29,14 @@ await run(100, async (db) => {
     await me.getByLabel("Cushion").fill("0");
   } });
   await press(me, "Start tracking"); await at(me, "/");
-  /** What the card on Overview says, by name. */
+  await go(me, "accounts");
+  /** What Accounts says, by name. */
   const says = async (name) => { const row = me.locator("dl > div").filter({ has: me.locator("dt", { hasText: new RegExp(`^${name}$`) }) }).filter({ visible: true }).first(); return row.locator("dd").innerText(); };
   const shows = async (wanted, what) => { for (const [name, amount] of Object.entries(wanted)) await settles(() => says(name), amount, `${what}: ${name}`); };
   await shows({ "Main account": "£1,000", "Backup account": "£400", "Received this week": "£0", "Received this month": "£0" }, "opening"); await see(me, "£1,400 in all");
   assert.equal(await one("select count(*)::int from transactions where kind = 'income'"), 0);
   await shot(me, "accounts-opening", { fullPage: true });
-  await go(me, "budgets"); await see(me, "£300 left this month."); await go(me, "");
+  await go(me, "budgets"); await see(me, "£300 left this month."); await go(me, "accounts");
   step("setup saves what each account already holds, and none of it counts as received");
 
   const receive = async (amount, into) => {
@@ -55,15 +56,14 @@ await run(100, async (db) => {
   await go(me, "reports");
   for (const [box, amount] of [["Earned", "£500"], ["Spent", "£0"]]) await me.getByRole("region", { name: box, exact: true }).getByRole("img", { name: amount, exact: true }).waitFor();
   await shot(me, "accounts-report", { fullPage: true });
-  await press(me, "Undo £300, Main account to Backup account"); await see(me, "£500 this week"); await me.getByRole("region", { name: "Moved between accounts" }).waitFor({ state: "detached" });
-  await go(me, ""); await shows({ "Main account": "£1,500", "Backup account": "£400", "Received this month": "£500" }, "transfer undone");
+  await me.getByText("Moved between accounts").click(); await press(me, "Undo £300, Main account to Backup account"); await see(me, "£500 this week"); await me.getByText("Moved between accounts").waitFor({ state: "detached" });
+  await go(me, "accounts"); await shows({ "Main account": "£1,500", "Backup account": "£400", "Received this month": "£500" }, "transfer undone");
   await go(me, "reports"); await me.getByRole("button", { name: /^Delete Salary/ }).click(); await see(me, "Nothing yet. Add your salary when it arrives.");
-  await go(me, ""); await shows({ "Main account": "£1,000", "Backup account": "£400", "Received this month": "£0" }, "salary undone");
+  await go(me, "accounts"); await shows({ "Main account": "£1,000", "Backup account": "£400", "Received this month": "£0" }, "salary undone");
   step("£500 received and £300 moved: right in both accounts, nothing spent, and each step undone");
 
   await receive("250", "Backup account"); await shows({ "Main account": "£1,000", "Backup account": "£650", "Received this week": "£250" }, "salary into savings");
-  await go(me, "bills"); await me.getByRole("button", { name: "Add a savings account" }).first().click(); await sheet.getByLabel("Name").fill("Holiday pot"); await sheet.getByLabel("In it now").fill("50"); await press(me, "Add account"); await moved();
-  await go(me, ""); await see(me, "£1,700 in all");
+  await me.getByRole("button", { name: "Add a savings account" }).first().click(); await sheet.getByLabel("Name").fill("Holiday pot"); await sheet.getByLabel("In it now").fill("50"); await press(me, "Add account"); await moved(); await see(me, "£1,700 in all");
   await move("900", "Backup account", "Holiday pot"); await see(me, "There is £650 in Backup account.");
   await sheet.getByLabel("How much").fill("150"); await press(me, "Move it"); await moved();
   await shows({ "Main account": "£1,000", "Backup account": "£500", "Holiday pot": "£200", "Received this month": "£250" }, "between savings"); await see(me, "£1,700 in all");
@@ -75,15 +75,15 @@ await run(100, async (db) => {
   await me.keyboard.press("Escape");
   step("salary straight into savings, savings to savings, and no overdrawing or moving to the same account");
 
-  await go(me, "bills"); await press(me, "Edit Backup account"); await sheet.getByLabel("In it now").fill("512.34"); await press(me, "Save"); await moved();
+  await go(me, "accounts"); await press(me, "Edit Backup account"); await sheet.getByLabel("In it now").fill("512.34"); await press(me, "Save"); await moved();
   const backup = me.getByRole("region", { name: "In Backup account" }); await backup.getByRole("img", { name: "£512.34", exact: true }).waitFor();
   const line = (name) => backup.locator("dl > div").filter({ hasText: name }).locator("dd").innerText();
   assert.deepEqual([await line("Opening balance"), await line("Salary paid in"), await line("Corrections")], ["£400", "£250", "£12.34"]);
   await shot(me, "accounts-bills", { fullPage: true });
   await press(me, "Edit Backup account"); await sheet.getByRole("button", { name: /^Delete/ }).click(); await see(me, "This account has salary in it"); await me.keyboard.press("Escape");
-  await go(me, ""); await shows({ "Backup account": "£512.34", "Received this month": "£250" }, "corrected");
+  await go(me, "accounts"); await shows({ "Backup account": "£512.34", "Received this month": "£250" }, "corrected");
   await go(me, "reports"); await me.getByRole("button", { name: /^Edit Salary/ }).click(); await sheet.getByLabel("Which account did it go into?").selectOption({ label: "Main account" }); await press(me, "Save"); await moved();
-  await go(me, ""); await shows({ "Main account": "£1,250", "Backup account": "£262.34" }, "salary moved to the right account");
+  await go(me, "accounts"); await shows({ "Main account": "£1,250", "Backup account": "£262.34" }, "salary moved to the right account");
   step("a correction leaves the opening balance and what was received alone, and history can’t be deleted by accident");
 
   // A payment on each of the last twelve days, whatever month or week they fall in.
@@ -94,18 +94,19 @@ await run(100, async (db) => {
   const total = (keep) => pounds(daily.filter(([day]) => keep(day)).reduce((n, [, cents]) => n + cents, 0));
   await go(me, "");
   if (await me.getByText("Did your pay arrive?").count()) await db.query("update settings set pay_since = $2 where user_id = $1", [sam, today]);
-  await go(me, ""); await shows({ "Received this week": total((d) => d >= starts), "Received this month": total((d) => d.slice(0, 7) === today.slice(0, 7)) }, "added up by day");
+  await go(me, "accounts"); await shows({ "Received this week": total((d) => d >= starts), "Received this month": total((d) => d.slice(0, 7) === today.slice(0, 7)) }, "added up by day");
   step(`weekly and monthly totals come from the same payments (week from ${starts}, today ${today})`);
 
-  await me.getByRole("main").getByLabel("What did you buy?").fill("coffee £4.50"); await press(me, "Add spending"); await see(me, "Coffee, £4.50, added.");
+  await go(me, ""); await me.getByRole("main").getByLabel("What did you buy?").fill("coffee £4.50"); await press(me, "Add spending"); await see(me, "Coffee, £4.50, added.");
   await db.query("insert into goals (user_id, name, target_cents, weekly_cents) values ($1, 'Trip', 90000, 1000)", [sam]);
   await db.query("insert into debts (user_id, name, borrowed_cents, start_cents, payment_cents, first_due) values ($1, 'Card', 50000, 40000, 5000, $2)", [sam, plusDays(20)]);
+  await db.query("insert into bills (user_id, name, amount_cents, cadence, first_due) values ($1, 'Phone', 2000, 'monthly', $2)", [sam, plusDays(20)]);
   const records = () => one("select md5(string_agg(t::text, '' order by id)) from transactions t");
   const stored = await records(), signs = async (page) => (await page.locator("main").innerText() + (await page.locator("main [role=img]").evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")).join(" "))));
   const currency = async (label, sign) => { await go(me, "account"); await me.getByLabel("Your currency").selectOption({ label }); await press(me, "Change currency"); await see(me, `Amounts show in ${sign}, for you only.`); };
   for (const [label, sign, not] of [["Indian rupee, ₹", "₹", /[£€$]/], ["Euro, €", "€", /[£₹$]/], ["US dollar, $", "$", /[£₹€]/], ["British pound, £", "£", /[€₹$]/]]) {
     await currency(label, sign);
-    for (const p of pages) { await go(me, p); const text = await signs(me); assert.ok(text.includes(sign), `/${p} shows ${sign}`); assert.doesNotMatch(p === "account" ? "" : text, not, `/${p} shows only ${sign}`); }
+    for (const p of pages) { await go(me, p); await unfold(me); const text = await signs(me); assert.ok(text.includes(sign), `/${p} shows ${sign}`); assert.doesNotMatch(p === "account" ? "" : text, not, `/${p} shows only ${sign}`); }
     await shot(me, `currency-${sign}`, { fullPage: true });
   }
   assert.equal(await records(), stored, "no record changed");
@@ -115,7 +116,7 @@ await run(100, async (db) => {
 
   const ana = await signIn("ana@example.com"), box = ana.getByRole("dialog");
   await go(ana, "start"); await setUp(ana, { main: "300", pay: async () => { await ana.getByLabel("How often you’re paid").selectOption("monthly"); await ana.getByLabel("Your next payday").fill(plusDays(12)); await ana.getByLabel("Cushion").fill("0"); } });
-  await press(ana, "Start tracking"); await at(ana, "/"); await see(ana, "Add an account"); assert.equal(await ana.getByRole("button", { name: "Move money" }).count(), 0);
+  await press(ana, "Start tracking"); await at(ana, "/"); await go(ana, "accounts"); await see(ana, "Add a savings account"); assert.equal(await ana.getByRole("button", { name: "Move money" }).count(), 0);
   await press(ana, "Salary received"); await box.getByLabel("What you received").fill("900"); assert.equal(await box.getByText("Which account", { exact: false }).count(), 0, "one account, no question");
   // Someone else's account, sent by hand.
   const theirs = await one("select id from savings where user_id = $1 limit 1", sam);
@@ -125,7 +126,7 @@ await run(100, async (db) => {
   await see(ana, "€1,200"); assert.equal(await one("select count(*)::int from transactions where user_id <> $1 and kind = 'income'", sam), 1);
   // Both loading at the same time, over and over.
   const texts = await Promise.all(Array.from({ length: 40 }, async (_, i) => { const [who, sign, other] = i % 2 ? [me, "£", "€"] : [ana, "€", "£"]; const html = (await (await who.request.get(site)).text()).replace(/<script[\s\S]*?<\/script>/g, ""); return html.includes(`${sign}1,`) && !html.includes(other); }));
-  assert.ok(texts.every(Boolean), "each person sees only their own currency"); await ana.reload(); assert.equal(await ana.getByText(/Backup account|Holiday pot/).count(), 0);
+  assert.ok(texts.every(Boolean), "each person sees only their own currency"); await go(ana, ""); assert.equal(await ana.getByText(/Backup account|Holiday pot/).count(), 0);
   // Saving the pay schedule unchanged must not quietly show, or keep, another one.
   await go(ana, "account"); await press(ana, "Save"); await ana.getByRole("button", { name: "Save", exact: true }).and(ana.locator(":enabled")).waitFor(); await ana.waitForTimeout(500);
   assert.equal(await ana.getByLabel("How often you’re paid").inputValue(), "monthly");

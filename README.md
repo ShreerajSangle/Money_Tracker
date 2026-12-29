@@ -1,6 +1,10 @@
 # Money tracker
 
-A private, invite-only place to see where your money goes.
+A private, invite-only place to see where your money goes, what changed, and whether you’re on track.
+
+- **Menu:** Overview, Spending, Budgets, Plan (Bills, Goals, Debts, Accounts) and Reports.
+- **Open to anyone:** the front page (`/`, shown from `src/app/(public)/tour`), Privacy, Terms, Cookies, Delete your data and Contact. Everything else needs a sign-in. Read the legal pages yourself before going live: they describe what the code does, and no lawyer has checked them.
+- **Signing in:** a password and a code, then not again for 30 days on that device unless you sign out. The limit is in `src/lib/session-rules.ts` and in the database, and both must agree. Admin, downloads, a new authenticator and deleting an account ask for a code from the last five minutes.
 
 ## Connect Supabase
 
@@ -24,6 +28,10 @@ Do this once for a **test** project, then again for the **live** one. Use an EU 
 ## Read photos and suggest budgets (optional)
 
 Put a [Groq](https://console.groq.com) key in `.env.local` and in Vercel as `GROQ_API_KEY`, and `DEFAULT_MODELS=openai/gpt-oss-120b,openai/gpt-oss-20b`. Then turn on Zero Data Retention under Data Controls in Groq. Each person still has to switch on **Smart entry** in Account. Without a key, everything else works, statements included.
+
+## Contact address (optional)
+
+Set `CONTACT_EMAIL` in `.env.local` and in Vercel to show an address on the Contact page. Anyone can see it. Without it, the page tells people to ask whoever invited them.
 
 ## Back up
 
@@ -83,5 +91,6 @@ It prints your own link to get back in. Supabase never gives out passwords or au
 - `src/lib/supabase/admin.ts` must never read a money table. Only `scripts/backup.mjs` does, on your own computer.
 - A new table must be added to the list in `scripts/backup.mjs`. A test fails until it is.
 - `src/lib/smart/groq.ts` is the only file that talks to Groq, and nothing calls it for someone who has Smart entry off.
+- Deleting an account removes that person’s files, then their sign-in, and the database deletes the rest. A new table must reference `members` with `on delete cascade`, and be in the list in `tests/db/privacy.test.ts`. Backups made earlier still hold a copy.
 - Never log the contents of a file, a payment or a reply from Groq.
-- Every page and action starts with `requireMember()` or `requireOwner()`.
+- Every private page and action starts with `requireMember()` or `requireOwner()`.

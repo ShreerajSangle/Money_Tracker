@@ -1,9 +1,9 @@
 // Sets up money, records things, and checks that every screen agrees. Set SHOTS=<folder> for pictures.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { at, join, ownerLink, phoneSize, press, run, setUp, shot, site, step, tab, visitor } from "./app.mjs";
+import { at, join, ownerLink, phoneSize, press, run, setUp, shot, site, step, tab, unfold, visitor } from "./app.mjs";
 
-const pages = ["", "spending", "spending?view=month", "budgets", "budgets?view=year", "bills", "goals", "debts", "reports", "account"];
+const pages = ["", "spending", "spending?view=month", "budgets", "budgets?view=year", "bills", "goals", "debts", "accounts", "reports", "account"];
 const file = (p) => p.replace("?view=", "-") || "overview";
 const plusDays = (n) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Dublin" }).format(Date.now() + n * 86_400_000);
 const today = plusDays(0);
@@ -44,7 +44,7 @@ await run(170, async (db) => {
   assert.equal((await db.query("select count(*)::int n from transactions where category_id is not null")).rows[0].n, 2, "the second coffee remembers its budget");
   await me.goto(`${site}/spending`); await see(me, "€8 spent this week.");
   await me.goto(`${site}/budgets`); await see(me, "€432 left this month.");
-  await me.goto(`${site}/reports`); await see(me, "Coffee");
+  await me.goto(`${site}/reports`); await me.getByText("See all 2 payments").click(); await see(me, "Coffee");
   step("coffee 4.50 reaches Overview, Spending, Budgets and Reports");
 
   await me.goto(`${site}/spending`);
@@ -56,7 +56,10 @@ await run(170, async (db) => {
   await settles(async () => (await db.query("select c.name from transactions t join categories c on c.id = t.category_id where label = 'Lunch'")).rows[0].name, "Entertainment");
   await me.getByLabel("Search payments by name").fill("lun"); await press(me, "Search"); await me.waitForURL(/q=lun/); await me.getByRole("button", { name: "Edit Lunch" }).waitFor();
   assert.equal(await me.getByRole("button", { name: /^Edit / }).count(), 1, "search finds one");
-  await press(me, "Delete Lunch"); await see(me, "No payments match.");
+  await me.evaluate(() => { window.__ask = true; }); await press(me, "Delete Lunch");
+  const ask = me.getByRole("alertdialog"); await ask.getByText("Delete Lunch").waitFor(); await shot(me, "confirm"); await ask.getByRole("button", { name: "Cancel" }).click(); await ask.waitFor({ state: "detached" });
+  assert.equal(await balance(db), 60300, "Cancel changes nothing"); await me.evaluate(() => { window.__ask = false; });
+  await press(me, "Delete Lunch"); await see(me, "Deleted."); await see(me, "No payments match.");
   await settles(() => balance(db), 61550, "deleted"); // only the €4.50 coffee is left
   step("payments can be edited, moved, searched and deleted");
 
@@ -64,7 +67,7 @@ await run(170, async (db) => {
   await me.getByRole("button", { name: "Eating out & takeaways: €10 more a month" }).click(); await me.getByRole("button", { name: "Eating out & takeaways: €10 more a month" }).click();
   await settles(async () => Number((await db.query("select limit_cents::int n from categories where name = 'Eating out & takeaways'")).rows[0].n), 34000, "two quick presses");
   await see(me, "€455.50 left this month.");
-  await press(me, "Move €10"); await see(me, "with €10 moved in");
+  await press(me, "Move money"); await press(me, "Move €10"); await see(me, "with €10 moved in");
   await see(me, "€455.50 left this month.");
   step("limits change by €10, and moving money between budgets keeps the total");
 
@@ -85,14 +88,14 @@ await run(170, async (db) => {
   await sheet.getByLabel("What for").fill("Lisbon trip"); await sheet.getByLabel("How much").fill("900"); await sheet.getByLabel("Each week").fill("40"); await press(me, "Add goal");
   await see(me, "€900 left to save.");
   await me.goto(site); await see(me, "You can spend €145 a day."); // €40 less to spend
-  await press(me, "Save €40 for Lisbon trip"); await settles(() => balance(db), 57550, "goal funded");
-  await see(me, "You can spend €145 a day.");
+  await me.goto(`${site}/goals`); await press(me, "Save €40 for Lisbon trip"); await settles(() => balance(db), 57550, "goal funded");
+  await me.goto(site); await see(me, "You can spend €145 a day.");
   await me.goto(`${site}/debts`); await press(me, "Add a debt");
   await sheet.getByLabel("Name").fill("Credit card"); await sheet.getByLabel("Owed now").fill("300"); await sheet.getByLabel("Borrowed in all").fill("500"); await sheet.getByLabel("Interest a year, %").fill("19,9");
   await sheet.getByLabel("Each payment").fill("25"); await sheet.getByLabel("Next payment").fill(plusDays(1)); await press(me, "Add debt");
   await see(me, "€300 left to pay off.");
   await me.goto(site); await see(me, "You can spend €136 a day."); // €25 less
-  await me.goto(`${site}/debts`); await press(me, "Mark €25 paid"); await see(me, "€275 left to pay off.");
+  await me.goto(`${site}/debts`); await press(me, "Mark Credit card, €25, as paid"); await see(me, "€275 left to pay off.");
   await press(me, "Undo paying Credit card"); await see(me, "€300 left to pay off.");
   step("goals and debts are held back, funded and undone");
 
@@ -123,11 +126,11 @@ await run(170, async (db) => {
   await db.query(`insert into transactions (user_id, kind, delta_cents, label, bill_id, due_on, occurred_on) select user_id, 'bill', -amount_cents, name, id, (first_due - interval '1 month')::date, (first_due - interval '1 month')::date from bills where name <> 'Internet'`);
   await db.query("update bills set first_due = (first_due - interval '1 month')::date where name <> 'Internet'");
   await db.query("insert into goals (user_id, name, icon, color, target_cents, already_saved_cents, weekly_cents) select user_id, 'Rainy day', 'umbrella', 'moss', 60000, 53000, 1000 from members");
-  await me.goto(`${site}/reports`); await see(me, "Saturdays cost most"); await see(me, "Tesco"); await see(me, "Your week in a sentence");
+  await me.goto(`${site}/reports`); await me.getByText("More about your habits").click(); await see(me, "Saturdays cost most"); await see(me, "Tesco"); await see(me, "Your week in a sentence");
   await me.goto(`${site}/spending`); await see(me, "than usual by"); await press(me, "Delete Fruit and veg").catch(() => {});
   await db.query("delete from transactions where label = 'Fruit and veg'");
   await db.query(`insert into transactions (user_id, kind, delta_cents, label, category_id, occurred_on) select user_id, 'spending', -1700, 'Fruit and veg', id, $1::date from categories where name = 'Groceries'`, [today]);
-  await me.goto(`${site}/reports`); await see(me, "You spent €17 more than usual on groceries");
+  await me.goto(`${site}/reports`); await unfold(me); await see(me, "You spent €17 more than usual on groceries");
   step("known habits produce the right findings");
 
   await me.goto(`${site}/reports`);
@@ -148,7 +151,9 @@ await run(170, async (db) => {
   await Promise.all([[320, 390], [768, 1024], [1280, 1920]].map(async (widths) => { const at = await tab(me.context()); for (const width of widths) {
     await at.setViewportSize({ width, height: 900 });
     for (const p of pages) {
-      await open(at, p);
+      await open(at, p); await unfold(at); // what is folded away has to fit too
+      const cut = await at.evaluate(() => [...document.querySelectorAll("main :is(dd, .amount)")].filter((el) => el.getClientRects().length && (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline" || el.getBoundingClientRect().right > (el.closest(".card") ?? document.body).getBoundingClientRect().right + 1)).map((el) => el.textContent));
+      if (cut.length) misfits.push(`/${p} at ${width} cuts off: ${cut}`);
       const wide = await at.evaluate(() => [...document.querySelectorAll("main *")].filter((el) => !el.closest("svg, .overflow-x-auto, .sr-only, .water-wave") && !el.matches(".sr-only") && el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 1).map((el) => `${el.tagName}.${el.className}`).slice(0, 3));
       if (wide.length) misfits.push(`/${p} at ${width} runs off: ${wide}`);
       // Text pushed down to almost no width is still "there", but nobody can read it.
@@ -182,7 +187,7 @@ await run(170, async (db) => {
   await phone.getByRole("dialog").waitFor(); await phone.keyboard.type("bus 2"); // the box is ready without another tap
   await shot(phone, "phone-add");
   await phone.getByRole("dialog").getByRole("button", { name: "Add spending" }).click(); await phone.getByRole("dialog").waitFor({ state: "detached" });
-  await phone.getByRole("button", { name: "More" }).click(); await shot(phone, "phone-more"); await phone.getByRole("dialog").getByRole("link", { name: "Goals" }).click(); await at(phone, "/goals");
+  await phone.getByRole("button", { name: "Menu", exact: true }).click(); await shot(phone, "phone-more"); await phone.getByRole("dialog").getByRole("link", { name: "Goals" }).click(); await at(phone, "/goals");
   await phone.getByRole("dialog").waitFor({ state: "detached" });
   await phone.getByRole("link", { name: "Spending" }).click(); await at(phone, "/spending"); await see(phone, "Bus");
   step("on a phone, the middle button adds spending from any screen");

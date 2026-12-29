@@ -1,3 +1,5 @@
+/* Hallmark · app screens · theme: custom (the owner's six colours) · genre: modern-minimal · shape: app screen · nav: glass side menu, bottom bar on phones · signature: the safe-to-spend tank · scope: app · redesign: full · v2.0.0 */
+/* critique: philosophy 4 · hierarchy 4 · execution 4 · specificity 5 · restraint 4 */
 @import "tailwindcss";
 @source not inline("transition");
 
@@ -34,6 +36,7 @@
   --deep-line: rgb(214 204 168 / 0.24);
   --deep-alert: #ffc2b0;
   --deep-dark: #0c0c00;
+  --on-deep-clay: #e0926f; --on-deep-champagne: #cdb78f; --on-deep-sage: #b2c18c;
   --burgundy-base: #672322; --burgundy-high: #7c302d;
   --midnight-base: #252c36; --midnight-high: #333d4b;
   --umber-base: #30261d; --umber-high: #45372a;
@@ -42,6 +45,10 @@
   --qr: #fbfaf5;
   --coin: #c9ae7f; --coin-edge: #7d6238; --coin-shine: #f1e2bf;
   --done: #3f5a41;
+
+  /* Motion is short, and only ever answers something. */
+  --quick: 140ms; --settle: 200ms;
+  --ease-out: cubic-bezier(0.2, 0.9, 0.3, 1);
 
   /* Budgets, bills, goals and debts. Always beside a name, never the only signal. */
   --burgundy: #7d2b2a; --champagne: #8f754f; --midnight: #35455e; --moss: #3f5a41;
@@ -101,7 +108,9 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 @layer components {
 /* Large text tightens, small text opens up slightly. */
 h1, h2, h3 { text-wrap: balance; }
-dd { white-space: nowrap; } /* a minus sign stays with its amount */
+p { text-wrap: pretty; }
+dd, .amount { white-space: nowrap; flex-shrink: 0; } /* names give way, amounts never do */
+fieldset { min-width: 0; } /* or a long name inside one pushes the whole form wider than its card */
 .display { font-size: 2rem; line-height: 1.08; letter-spacing: -0.03em; font-weight: 650; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
 .remark { font-family: var(--font-serif); font-style: italic; font-weight: 400; font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.02em; color: var(--remark); }
 @media (min-width: 60rem) { .display { font-size: 2.6rem; } .remark { font-size: 2.3rem; } }
@@ -125,14 +134,14 @@ dd { white-space: nowrap; } /* a minus sign stays with its amount */
 .card-moss { background: radial-gradient(75% 85% at 100% 0%, var(--moss-high), transparent 74%), var(--moss-base); }
 
 /* Feedback lands on press, not on release. */
-.button { display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; gap: 0.5rem; border-radius: 999px; padding: 0.625rem 1.25rem; font-weight: 600; white-space: nowrap; background: var(--solid); color: var(--on-solid); touch-action: manipulation; cursor: pointer; transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 150ms; }
+.button { display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; gap: 0.5rem; border-radius: 999px; padding: 0.625rem 1.25rem; font-weight: 600; white-space: nowrap; background: var(--solid); color: var(--on-solid); touch-action: manipulation; cursor: pointer; transition: transform var(--settle) var(--ease-out), opacity var(--quick), box-shadow var(--settle) var(--ease-out); }
 .button:active { transform: scale(0.97); transition-duration: 60ms; }
 .button-quiet { background: var(--well); color: var(--ink); }
 .button:disabled { background: var(--well); color: var(--ink-soft); cursor: not-allowed; }
-.icon-button { display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; flex-shrink: 0; border-radius: 999px; color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.icon-button { display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; flex-shrink: 0; border-radius: 999px; color: var(--ink); cursor: pointer; touch-action: manipulation; transition: background-color var(--quick); }
 .icon-button:active { background: var(--well); }
 .icon-button:disabled { color: var(--ink-soft); background: var(--well); cursor: not-allowed; }
-@media (hover: hover) { .icon-button:hover:not(:disabled) { background: var(--well); } .button:hover { opacity: 0.88; } }
+@media (hover: hover) { .icon-button:hover:not(:disabled) { background: var(--well); } .button:hover:not(:disabled, :active) { transform: translateY(-1px); box-shadow: 0 6px 16px var(--line); } }
 
 .field { width: 100%; min-height: 2.75rem; border-radius: 0.875rem; border: 1px solid var(--field-edge); background-color: var(--raised); color: var(--ink); padding: 0.5rem 0.875rem; font-size: 1rem; }
 .field[aria-invalid="true"] { border-color: var(--alert); }
@@ -152,14 +161,66 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
 .tick:disabled { cursor: progress; }
 @media (hover: hover) { .tick:hover > span { border-color: var(--ink); color: var(--ink); } .tick:active:hover > span { color: var(--deep-ink); } }
 
-.chip { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.4rem; border-radius: 999px; padding: 0 0.875rem; background: var(--well); color: var(--ink); cursor: pointer; white-space: nowrap; }
-.chip:has(:checked), .chip[aria-current="true"], .chip[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); }
+.chip { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.4rem; border-radius: 999px; padding: 0 0.875rem; background: var(--well); color: var(--ink); cursor: pointer; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; touch-action: manipulation; transition: background-color var(--quick), color var(--quick), transform var(--settle) var(--ease-out); }
+.chip:active { transform: scale(0.97); }
+@media (hover: hover) { .chip:hover { background: color-mix(in oklab, var(--ink) 18%, transparent); } }
+.chip:has(:checked), .chip[aria-current="true"], .chip[aria-current="page"], .chip[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); }
 .chip:has(:focus-visible) { outline: 3px solid var(--remark); outline-offset: 2px; }
 .chip:has(:disabled) { color: var(--ink-soft); cursor: not-allowed; }
 
 .sheet { position: fixed; inset: 0; margin: auto; width: min(30rem, calc(100% - 2rem)); max-height: min(85dvh, 44rem); overflow-y: auto; overscroll-behavior: contain; border-radius: 1.75rem; padding: 1.5rem; background: var(--page); color: var(--ink); box-shadow: var(--lift); }
 .sheet::backdrop { background: var(--veil); }
+.confirm { width: min(26rem, calc(100% - 2rem)); height: fit-content; }
 @media (max-width: 47.99rem) { .sheet { margin: auto auto 0; width: 100%; max-width: 100%; border-end-start-radius: 0; border-end-end-radius: 0; padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)); } }
+
+/* A whole line that opens something: the payments behind a figure, or the place it belongs to. */
+.row-link { display: block; margin-inline: -0.75rem; padding: 0.625rem 0.75rem; border-radius: 1rem; touch-action: manipulation; transition: background-color var(--quick), transform var(--settle) var(--ease-out); }
+.row-link:active { background: var(--well); transform: scale(0.99); }
+@media (hover: hover) { .row-link:hover { background: var(--well); } }
+.more { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.25rem; align-self: flex-start; font-weight: 600; }
+.more svg { transition: transform var(--settle) var(--ease-out); }
+.more:active { opacity: 0.7; }
+@media (hover: hover) { .more:hover { text-decoration: underline; text-underline-offset: 0.25em; } .more:hover svg { transform: translateX(3px); } }
+.link { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 0.25em; transition: text-decoration-color var(--quick); }
+.link:active { opacity: 0.7; }
+@media (hover: hover) { .link:hover { text-decoration-color: currentColor; } }
+
+.fold > summary { display: flex; min-height: 2.75rem; align-items: center; justify-content: space-between; gap: 1rem; border-radius: 0.875rem; cursor: pointer; list-style: none; touch-action: manipulation; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:active { opacity: 0.7; }
+.fold-mark { transition: transform var(--settle) var(--ease-out); }
+.fold[open] > summary .fold-mark { transform: rotate(180deg); }
+@media (hover: hover) { .fold > summary:hover .fold-mark { transform: translateY(2px); } .fold[open] > summary:hover .fold-mark { transform: rotate(180deg); } }
+
+/* Every working screen: its list, and beside it what the list adds up to. */
+.screen { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1.25rem; }
+.screen > * { min-width: 0; }
+@media (min-width: 64rem) { .screen { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+
+/* One line to write in. The budgets appear once something is written. */
+.quick-add { display: grid; gap: 0.75rem; }
+@media (min-width: 40rem) { .quick-add { grid-template-columns: minmax(0, 1fr) auto; align-items: end; } .quick-add > :is(p, fieldset) { order: 1; grid-column: 1 / -1; } }
+.quick-add > fieldset { display: none; }
+.quick-add:has(input[name="text"]:not(:placeholder-shown)) > fieldset { display: block; }
+
+/* Above the phone's bar, and clear of the side menu. It never catches a tap meant for the page. */
+.toasts { position: fixed; z-index: 30; left: 1rem; right: 1rem; bottom: calc(6.5rem + env(safe-area-inset-bottom)); display: grid; justify-items: center; pointer-events: none; }
+.toast { display: flex; max-width: 28rem; align-items: center; gap: 0.625rem; border-radius: 1.25rem; padding: 0.75rem 1.125rem; background: var(--solid); color: var(--on-solid); font-weight: 600; box-shadow: var(--lift); overflow-wrap: anywhere; }
+@media (min-width: 48rem) { .toasts { left: 10rem; bottom: 1.5rem; } }
+
+/* The public pages. */
+.headline { font-size: clamp(2.75rem, 1.6rem + 4.2vw, 4.75rem); line-height: 0.98; letter-spacing: -0.045em; font-weight: 650; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
+.headline-2 { font-size: clamp(2rem, 1.5rem + 1.8vw, 3.1rem); line-height: 1.04; letter-spacing: -0.035em; font-weight: 650; text-wrap: balance; }
+.panels { display: grid; gap: 1.25rem; }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 2rem; padding: clamp(1.5rem, 4vw, 3.5rem); --bar-track: var(--deep-well); }
+.panel > * { min-width: 0; }
+@media (min-width: 64rem) { .panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); min-height: 26rem; } }
+.reading :is(p, ul, ol) { margin-bottom: 1rem; line-height: 1.6; }
+.reading h2 { margin: 2.25rem 0 0.5rem; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; }
+.reading :is(ul, ol) { display: grid; gap: 0.5rem; padding-left: 1.25rem; }
+.reading ul { list-style: disc; } .reading ol { list-style: decimal; }
+.reading :is(p, li) a:not(.button) { text-decoration: underline; text-underline-offset: 0.2em; }
 
 .skeleton { border-radius: 1.75rem; background: var(--well); }
 .dotted { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-dasharray: 0.1 7; stroke-linecap: round; vector-effect: non-scaling-stroke; }
@@ -168,17 +229,32 @@ select.field { appearance: none; padding-right: 2.25rem; background-image: linea
 
 /* The water sways, then settles within five seconds, so nothing moves without end. */
 @media (prefers-reduced-motion: no-preference) {
+  .water { transition: transform 700ms var(--ease-out); }
   .water-wave { animation: drift 2.4s ease-in-out 2 alternate; }
   .coin { animation: bob 1.6s ease-in-out 3; }
-  .sheet[open] { animation: arrive 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .sheet[open] { animation: arrive var(--settle) var(--ease-out); }
+  .toast { animation: arrive var(--settle) var(--ease-out); }
 }
 @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-28%); } }
 @keyframes bob { 50% { transform: translateY(-5px) rotate(8deg); } }
 @keyframes arrive { from { opacity: 0; transform: translateY(16px); } }
 
+/* On a wide enough screen the three questions stack as you scroll: each stays while the next slides over it. No script, and without support they simply follow one another. */
+@media (min-width: 64rem) and (min-height: 40rem) {
+  .panel { position: sticky; top: calc(1.5rem + var(--n, 0) * 0.875rem); }
+  .panel:nth-child(2) { --n: 1; } .panel:nth-child(3) { --n: 2; }
+}
+@supports (animation-timeline: view()) {
+  @media (min-width: 64rem) and (min-height: 40rem) and (prefers-reduced-motion: no-preference) {
+    .panel:not(:last-child) { transform-origin: top; animation: settle linear both; animation-timeline: view(); animation-range: exit-crossing 0% exit-crossing 100%; }
+  }
+}
+@keyframes settle { to { transform: scale(0.95); } }
+
 @media (prefers-reduced-motion: reduce) {
-  .button { transition: opacity 150ms; }
-  .button:active { transform: none; opacity: 0.75; }
+  .button, .chip, .row-link, .more svg, .fold-mark { transition: none; }
+  .button:is(:hover, :active), .chip:active, .row-link:active, .more:hover svg { transform: none; }
+  .button:active, .chip:active { opacity: 0.75; }
 }
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass: #f6f0e4; --card: #f6f0e4; }
